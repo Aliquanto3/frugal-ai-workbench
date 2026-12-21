@@ -296,6 +296,12 @@ def test_a_hidden_tab_stops_the_health_retries_and_the_return_restarts_them(
 # --- Modules ----------------------------------------------------------------------------------
 
 
+# Liens des modules seulement : la carte « Références » (story 5.8) porte la même classe et n'apparaît
+# que si le banc est publié, ce qui dépend du dépôt (`benchmarks/slm-quality/`) ; `test_references.py`
+# la couvre.
+MODULE_LINK = ".home-module:not(.home-references) .home-module-link"
+
+
 def home_module_entries(page) -> list[str]:
     """Les liens que l'Accueil doit montrer, lus dans le registre : le premier écran disponible de
     chaque module, hors Accueil (décision du 2026-10-19 : aucun compte écrit en dur)."""
@@ -310,7 +316,7 @@ def test_planned_modules_have_no_card_on_the_home(home):
     # Chaque module qui a un écran disponible a son lien, un seul ; les modules à venir n'en ont
     # aucun (la barre haute les montre désactivés, avec leur raison).
     entries = home_module_entries(home)
-    assert home.locator(".home-module-link").count() == len(entries)
+    assert home.locator(MODULE_LINK).count() == len(entries)
     for href in entries:
         assert home.locator(f'[data-screen="home"] a.home-module-link[href="{href}"]').count() == 1
     planned = [m for m in registry_modules(home) if m["entry"] is None]
@@ -340,7 +346,7 @@ def mount_second_home(page, every_module: bool = False) -> None:
 
 def test_an_available_module_gets_a_link_with_its_summary(home):
     mount_second_home(home)
-    links = home.locator("#second-home .home-module-link")
+    links = home.locator(f"#second-home {MODULE_LINK}")
     # Un lien par module disponible, dans l'ordre de la navigation : celui du registre.
     entries = home_module_entries(home)
     assert links.count() == len(entries)
@@ -468,7 +474,7 @@ def test_an_available_module_gets_a_link_with_short_name_long_name_and_summary(h
     """D-10 : le nom court du menu en titre, le nom long en sous-titre, puis la phrase de résumé ;
     le `h1` reste « Accueil » (D-9)."""
     mount_second_home(home, every_module=True)
-    links = home.locator("#second-home .home-module-link")
+    links = home.locator(f"#second-home {MODULE_LINK}")
     assert links.count() == len(home_module_entries(home))  # lu dans le registre
     for short, long, href in MODULE_LINKS:
         link = home.locator(f'#second-home .home-module-link[href="{href}"]')

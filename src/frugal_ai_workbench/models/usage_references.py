@@ -25,7 +25,8 @@ from frugal_ai_workbench.models.bench_results import (
     BenchMachine,
     BenchMatch,
     LoadedBench,
-    usage_score,
+    QualityScope,
+    tied_with_best,
 )
 from frugal_ai_workbench.models.classify import base_tag
 
@@ -77,6 +78,10 @@ USAGES: tuple[tuple[str, str, str, str], ...] = (
         "Part de textes jugés réussis",
     ),
 )
+
+# Libellé de mesure par usage (« Part de … ») : en tête du score ici, cité par la raison des défauts
+# `agent` et `rag` (story 5.7).
+MEASURES: dict[str, str] = {key: measure for key, _, _, measure in USAGES}
 
 NO_USAGE_REASON = "Le banc n'a classé aucun modèle pour aucun usage dans les résultats publiés."
 NONE_INSTALLED = "Aucun modèle de ce groupe n'est installé sur ce poste."
@@ -237,18 +242,13 @@ def _entry(
     bench: LoadedBench,
     candidate: _Candidate,
     usage: str,
-    order: list[str],
     reference_id: str | None,
 ) -> ReferenceEntry:
     """La ligne d'un modèle pour un usage : score du premier poste (la référence d'abord) dont un
     résultat couvre l'usage ; s'il y est `null` ou provisoire, le modèle est « non classé » (jamais
-    le score d'un autre poste). Débit et énergie du poste de référence seulement."""
-    scope = None
-    for machine_id in order:
-        result = bench.best_result(candidate.match, machine_id, usage)
-        if result is not None:
-            scope = usage_score(result, usage)
-            break
+    le score d'un autre poste, `LoadedBench.match_scope`). Débit et énergie du poste de référence
+    seulement."""
+    scope = bench.match_scope(candidate.match, usage)
     rate = energy = None
     if reference_id is not None:
         reference = bench.best_result(candidate.match, reference_id)
@@ -271,13 +271,6 @@ def _entry(
     )
 
 
-def _interval(entry: ReferenceEntry) -> tuple[float, float]:
-    assert entry.score is not None
-    low = entry.score if entry.ci_low is None else entry.ci_low
-    high = entry.score if entry.ci_high is None else entry.ci_high
-    return low, high
-
-
 def _leader(ranked: list[ReferenceEntry]) -> ReferenceEntry:
     """Le meilleur score ; à égalité, le premier par nom."""
     return min(ranked, key=lambda e: (-(e.score or 0), e.name.casefold()))
@@ -297,21 +290,25 @@ def _usage(
     bench: LoadedBench,
     candidates: list[_Candidate],
     spec: tuple[str, str, str, str],
-    order: list[str],
     reference_id: str | None,
     ollama_up: bool,
 ) -> UsageReference | None:
     key, label, description, measure = spec
-    entries = [_entry(bench, c, key, order, reference_id) for c in candidates]
+    entries = [_entry(bench, c, key, reference_id) for c in candidates]
     ranked = [e for e in entries if e.score is not None]
     if not ranked:
         return None
-    best = _leader(ranked)
-    # Plancher : la plus basse des bornes basses des ex æquo au meilleur score, pour que le groupe ne
-    # dépende pas du nom retenu pour départager.
-    floor = min(_interval(e)[0] for e in ranked if e.score == best.score)
-    for entry in ranked:
-        entry.group = "best" if _interval(entry)[1] >= floor else "other"
+    # Groupe des meilleurs sur les valeurs affichées (arrondies), règle commune à la 5.7.
+    best_ids = set(
+        tied_with_best(
+            {
+                index: QualityScope(score=e.score, ci_low=e.ci_low, ci_high=e.ci_high)
+                for index, e in enumerate(ranked)
+            }
+        )
+    )
+    for index, entry in enumerate(ranked):
+        entry.group = "best" if index in best_ids else "other"
     group = sorted((e for e in ranked if e.group == "best"), key=lambda e: e.name.casefold())
     others = sorted(
         (e for e in ranked if e.group == "other"),
@@ -348,16 +345,13 @@ def build_usage_references(
             reason_code=bench.reason_code,
             ollama_up=ollama_up,
         )
-    reference = next((m for m in bench.machines if m.is_pc_pro), None)
+    reference = bench.reference_machine()
     reference_id = reference.id if reference else None
-    order = ([reference_id] if reference_id else []) + [
-        m.id for m in bench.machines if m.id != reference_id
-    ]
     candidates = _candidates(bench, installed, ollama_up)
     usages = [
         view
         for spec in USAGES
-        if (view := _usage(bench, candidates, spec, order, reference_id, ollama_up)) is not None
+        if (view := _usage(bench, candidates, spec, reference_id, ollama_up)) is not None
     ]
     if not usages:
         return References(
