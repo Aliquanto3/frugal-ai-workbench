@@ -1,12 +1,12 @@
 {
   "repo": "Aliquanto3/slm-quality-bench",
-  "tag": "v0.5.0",
-  "release_url": "https://github.com/Aliquanto3/slm-quality-bench/releases/tag/v0.5.0",
+  "tag": "v0.6.1",
+  "release_url": "https://github.com/Aliquanto3/slm-quality-bench/releases/tag/v0.6.1",
   "asset": "slm-quality-results.json",
-  "asset_url": "https://github.com/Aliquanto3/slm-quality-bench/releases/download/v0.5.0/slm-quality-results.json",
-  "asset_sha256": "e5a23e5b98852c84c58a6965eb9f0028427d3ca9a6be9a6b7ccfe9c1cf814cb8",
+  "asset_url": "https://github.com/Aliquanto3/slm-quality-bench/releases/download/v0.6.1/slm-quality-results.json",
+  "asset_sha256": "0440937426fd1448f519abaef2e6ec89ae8f8f8f303290a0170f519deb2835fe",
   "schema": "qb.results-1",
-  "schema_url": "https://raw.githubusercontent.com/Aliquanto3/slm-quality-bench/v0.5.0/docs/schemas/qb.results-1.schema.json",
-  "schema_sha256": "5b3bc8d723361ace33ea72f9aefb1e768f76ecc08c79a64540faff9016174c9e",
-  "fetched_at": "2026-12-14T19:59:01+00:00"
+  "schema_url": "https://raw.githubusercontent.com/Aliquanto3/slm-quality-bench/v0.6.1/docs/schemas/qb.results-1.schema.json",
+  "schema_sha256": "2e01a02b297a0e4746651499d22e361b0378d31a37f2b652ed8e04734f0efd32",
+  "fetched_at": "2026-12-21T11:09:56+00:00"
 }
