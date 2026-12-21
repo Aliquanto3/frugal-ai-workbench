@@ -304,6 +304,10 @@ async def test_a_preference_that_became_ineligible_stops_applying_but_is_kept():
     after = await service.get("agent")
     assert after.source == "rule" and after.tags == ["mid:4b"]
     assert after.eligible == ["mid:4b"]
+    assert after.reason.startswith(
+        "Votre choix « phi4-mini:3.8b » n'est plus éligible d'après le banc : la règle s'applique. "
+        "Meilleure part d'appels d'outils corrects"
+    )
     assert prefs.get("default_model.agent") == {"tags": ["phi4-mini:3.8b"]}  # pas effacée
 
     refs.loaded = UNAVAILABLE  # redevenu éligible : le choix revient
@@ -330,10 +334,13 @@ async def test_the_service_reads_the_bench_for_agent_and_rag_only():
             return super().current()
 
     moe = info("lfm2.5:8b-a1b", params=1.5)
+    qwen = info("qwen3.5:4b", params=4.0, needed=3.0)
     service = ModelDefaults(
-        FakeRegistry([moe, info("big:9b", params=9.0)]),
+        FakeRegistry([moe, qwen, info("big:9b", params=9.0, needed=7.0)]),
         InMemoryPreferenceStore(),
-        Counting(bench({"lfm2.5:8b-a1b": {"tools": 0.74}})),  # type: ignore[arg-type]
+        Counting(
+            bench({"lfm2.5:8b-a1b": {"tools": 0.74}, "qwen3.5:4b": {"rag": 0.65}})
+        ),  # type: ignore[arg-type]
     )
     for purpose in ("chat", "arena", "judge"):
         await service.get(purpose)
@@ -341,3 +348,46 @@ async def test_the_service_reads_the_bench_for_agent_and_rag_only():
     agent = await service.get("agent")
     assert agent.tags == ["lfm2.5:8b-a1b"] and "lfm2.5:8b-a1b" in agent.eligible
     assert calls == [1]
+    rag = await service.get("rag")
+    assert rag.tags == ["qwen3.5:4b"] and rag.source == "rule"
+    assert "part de réponses justes sur documents" in rag.reason
+    assert f"65{NBSP}% (slm-quality-bench v0.5.0)" in rag.reason
+    assert calls == [1, 1]
+
+
+async def test_a_model_measured_under_the_rag_floor_is_not_eligible_nor_choosable():
+    weak = info("weak:8b", params=8.0)
+    prefs = InMemoryPreferenceStore()
+    refs = FakeBench(bench({"weak:8b": {"rag": 0.5}}))
+    service = ModelDefaults(
+        FakeRegistry([weak, info("big:9b", params=9.0)]), prefs, refs  # type: ignore[arg-type]
+    )
+    current = await service.get("rag")
+    assert "weak:8b" not in current.eligible and current.eligible == ["big:9b"]
+    with pytest.raises(AppError) as err:
+        await service.choose("rag", ["weak:8b"])
+    assert err.value.code == "model_not_eligible" and err.value.detail["purpose"] == "rag"
+    assert prefs.get("default_model.rag") is None
+
+
+def test_the_provisional_reason_speaks_of_the_candidates_actually_considered():
+    no_fit = info("huge:30b", params=30.0, fits=False)  # mesuré au-dessus du plancher, mais écarté
+    other = info("other:4b", params=4.0)
+    result = pick([no_fit, other], "agent", bench({"huge:30b": {"tools": 0.9}}))
+    assert result.tags == ["other:4b"]
+    assert (
+        f"aucun modèle mesuré aux outils vérifiés qui tient en mémoire, hors raisonnement, "
+        f"n'atteignant 60{NBSP}%"
+    ) in result.reason
+    rag = pick([no_fit, other], "rag", bench({"huge:30b": {"rag": 0.9}}))
+    assert rag.tags == ["other:4b"]
+    assert "aucun modèle mesuré qui tient en mémoire, hors raisonnement" in rag.reason
+
+
+def test_inconsistent_bounds_never_empty_the_group():
+    a = info("a:4b", params=4.0)
+    b = info("b:4b", params=4.0)
+    # Bornes inversées pour le meilleur : il reste dans son propre groupe.
+    loaded = bench({"a:4b": {"tools": (0.8, 0.85, 0.82)}, "b:4b": {"tools": (0.7, 0.6, 0.75)}})
+    result = pick([a, b], "agent", loaded)
+    assert result.tags == ["a:4b"]

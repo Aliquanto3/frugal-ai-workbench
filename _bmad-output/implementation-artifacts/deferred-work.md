@@ -24,3 +24,6 @@
 - source_spec: `_bmad-output/specs/spec-fiabilisation-frontend/stories/24-reponse-interrompue-relance-co2-message.md`
   summary: Vérifier au navigateur (recette) que le texte partiel s'efface et que la relance est annoncée pendant la seconde tentative ; AppTest ne voit que l'état final. Les agents (`ChatOllama`) ne sont pas relancés.
   evidence: Story 24 : l'annonce est remplacée par la nouvelle réponse dans le Chat libre et le Banc d'essai ; relance des agents hors intention (flux LangChain, sans détection de coupure).
+- source_spec: `_bmad-output/implementation-artifacts/story-5-7.md`
+  summary: Quand `rag` se replie sur le défaut `chat`, ce modèle peut ne pas figurer dans `eligible`, et le sélecteur limité aux éligibles ne montre alors pas le défaut en cours.
+  evidence: Repli du MVP gardé par la 5.7 (`defaults.py`, `_rag` étape 3) ; antérieur à la story, relevé par la revue des cas limites.

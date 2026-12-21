@@ -282,3 +282,11 @@ def test_the_group_tied_with_the_best_uses_the_intervals():
         "z": QualityScope(score=0.6, ci_low=0.50, ci_high=0.72),
     }
     assert tied_with_best(ties) == ["x", "y", "z"]
+
+
+def test_the_best_stays_in_its_group_even_with_inverted_bounds():
+    scopes = {
+        "best": QualityScope(score=0.8, ci_low=0.85, ci_high=0.82),  # bornes incohérentes
+        "next": QualityScope(score=0.7, ci_low=0.6, ci_high=0.75),
+    }
+    assert tied_with_best(scopes) == ["best"]

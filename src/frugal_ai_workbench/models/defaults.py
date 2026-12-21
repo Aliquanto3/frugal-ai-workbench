@@ -444,9 +444,13 @@ def _provisional_note(purpose: str, bench: LoadedBench | None) -> str:
     if usable is None:
         return "Références du banc indisponibles : règle provisoire"
     rule = BENCH_RULES[purpose]
+    # Sur les candidats seulement : un mesuré au-dessus du plancher peut avoir été écarté (mémoire,
+    # raisonnement, outils non vérifiés).
+    kept = "aux outils vérifiés qui tient" if purpose == "agent" else "qui tient"
     return (
-        f"Modèle non mesuré par le banc ({_source(usable)}), aucun modèle mesuré n'atteignant "
-        f"{_percent(rule.min_score)} en {_lower_first(MEASURES[rule.usage])} : règle provisoire"
+        f"Modèle non mesuré par le banc ({_source(usable)}), aucun modèle mesuré {kept} en "
+        f"mémoire, hors raisonnement, n'atteignant {_percent(rule.min_score)} en "
+        f"{_lower_first(MEASURES[rule.usage])} : règle provisoire"
     )
 
 
@@ -589,6 +593,7 @@ class ModelDefaults:
             cands = [c for c in cands if not c.is_cloud]
         eligible = [c.tag for c in cands if is_eligible(c.info, purpose, bench)]
         inactive: list[str] = []
+        dropped: list[str] = []
         if stored and not allow_cloud and purpose != "arena":
             clouds = {m.tag for m in listed.models if m.origin != "local" and m.kind == "chat"}
             inactive = [t for t in dict.fromkeys(stored) if t in clouds][:1]
@@ -596,7 +601,8 @@ class ModelDefaults:
             allowed = {c.tag for c in cands}
             if purpose in BENCH_RULES:
                 # Un choix devenu inéligible (synchro du banc) cesse de s'appliquer, sans être
-                # effacé : il revient s'il redevient éligible.
+                # effacé : il revient s'il redevient éligible, et la raison le dit en attendant.
+                dropped = [t for t in dict.fromkeys(stored) if t in allowed and t not in eligible]
                 allowed &= set(eligible)
             kept = list(dict.fromkeys(t for t in stored if t in allowed))
             if purpose == "arena":
@@ -612,7 +618,15 @@ class ModelDefaults:
                     eligible=eligible,
                 )
         chosen = choose_default(listed.models, purpose, allow_cloud, bench)
-        return chosen.model_copy(update={"eligible": eligible, "inactive": inactive})
+        reason = chosen.reason
+        if dropped:  # le choix gardé ne s'applique plus : la raison le dit
+            reason = (
+                f"Votre choix « {dropped[0]} » n'est plus éligible d'après le banc : la règle "
+                f"s'applique. {reason}"
+            )
+        return chosen.model_copy(
+            update={"eligible": eligible, "inactive": inactive, "reason": reason}
+        )
 
     async def choose(
         self, purpose: Purpose, tags: Sequence[str], allow_cloud: bool = False

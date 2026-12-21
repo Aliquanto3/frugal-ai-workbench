@@ -2,7 +2,7 @@
 title: 'Les défauts agent et rag s''appuient sur le banc'
 type: 'feature'
 created: '2026-12-21'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '4e99962b6018844151b902fed4ef9c9b55152bdd'
@@ -80,11 +80,30 @@ context:
   - `rag` → `nemotron-3-nano:4b` : « Meilleure part de réponses justes sur documents publiée parmi les modèles qui tiennent en mémoire : 63 % (slm-quality-bench v0.5.0) ; à égalité avec 5 autres, le plus léger (débit non mesuré sur ce poste). »
   - Éligibilité : `phi4-mini:3.8b` (0 % en `tools`) non éligible `agent` ; `lfm2.5:8b-a1b-q4_K_M` (74 %, 1,5 B actifs) éligible `agent`, non éligible `rag` (42 %) ; `bonsai:27b-q1_0` (`tools` non mesuré, 27 B) éligible par la règle provisoire.
 
+- Après le départage au score (Spec Change Log) et la revue : vérification refaite sur le banc réel v0.5.0 (même hypothèse : les 30 modèles installés avec les mêmes poids, débit non mesuré). `agent` = `qwen3.5:4b`, « … 77 % (slm-quality-bench v0.5.0) ; à égalité avec 9 autres, le mieux noté (débit non mesuré sur ce poste) » ; `rag` = `qwen3.5:9b`, 67 %, à égalité avec 5 autres. Les mentions « le plus léger » et `lfm3:1.7b` ci-dessus sont dépassées. Revue : 4 corrections (groupe jamais vide, raison de l'étape 2, préférence écartée dite, tests du service pour `rag`), 1 report, 9 rejets. `pytest tests/v2` : 2 133 réussis, 22 ignorés.
+
 ## Spec Change Log
 
 - 2026-12-21, décision d'Anaël après l'essai sur le banc réel (groupe `agent` de 10 modèles, lfm3:1.7b à 66 % retenu devant qwen3.5:4b à 77 %) : sans débit mesuré pour tout le groupe, le départage se fait au meilleur score, plus à l'empreinte. Ligne « Égalité » de la matrice et `contrat/5-7.md` amendés. KEEP : groupe à égalité, plancher, étapes 2 et 3, éligibilité inchangés.
 
 ## Review Triage Log
+
+| # | Source | Constat | Verdict | Preuve | Route |
+|---|---|---|---|---|---|
+| 1 | blind, edge | `tied_with_best` : intervalle du meilleur inversé, groupe vide, `min([])`, 500 | medium | `QualityScope` n'a aucune validation (`bench_results.py:113`) ; `_from_bench` appelle `min(group)` sans garde | patch |
+| 2 | blind, edge | Étape 2 `agent` triée par précision globale avant le débit | low | La précision globale n'existe que pour les mêmes poids ; un modèle sans score `tools` mais avec un score global (résultat incomplet) est rare ; « le choix d'avant la 5.7 » est respecté | rejet (low, rare) |
+| 3 | blind | Raison de l'étape 2 : « aucun modèle mesuré n'atteignant 60 % » faux si un mesuré au-dessus est exclu (mémoire, outils) | low | `_from_bench` ne voit que `pool`, déjà filtré | patch |
+| 4 | blind, edge | Score dans [0,595 ; 0,6) affiché 60 % mais sous le plancher | low | Avec 86 à 130 unités par usage, aucun k/n ne tombe dans cet intervalle ; correctif = changer la sémantique du plancher | rejet (low, improbable) |
+| 5 | blind | Préférence devenue inéligible écartée sans le dire | medium | `ModelDefaults.get` rend la raison de la règle ; phi4-mini (0 %) était choisissable avant la 5.7 | patch |
+| 6 | blind | Filtre des préférences appliqué aussi sans banc | low | Une préférence n'est enregistrée qu'éligible ; il faudrait que `params_active_b` devienne inconnu ensuite | rejet (low, improbable) |
+| 7 | blind | Notes d'implémentation périmées après le départage au score | low | Notes de la fiche ; correctif = éditer la fiche | rejet (édition de la fiche) ; notes complétées à part |
+| 8 | blind, edge | Groupe de la page Références et groupe du défaut différents | low | Population différente voulue (hypothèse 3 de la spec) ; l'arrondi à 4 décimales ne change le groupe qu'à 1e-4 près | rejet (conçu ainsi) |
+| 9 | blind, gap | Pas de test du service pour `rag` (`get`, `choose`, préférence) | medium | Vérification des tests : `_loaded` n'est exercé que pour `agent` | patch |
+| 10 | blind | `defaults.py` importe `MEASURES` et `SOURCE` de `usage_references.py` | low | Le libellé partagé est voulu : la raison cite la mesure de la page Références | rejet (aucun dommage nommé) |
+| 11 | blind | Scores recherchés plusieurs fois par requête | low | Au plus quelques dizaines de modèles, index par tag dans `LoadedBench` | rejet (négligeable) |
+| 12 | blind | `assert` dans `scope_interval` | false | `tied_with_best` écarte les scores `None` avant l'appel ; seul appelant | rejet |
+| 13 | edge | Résultat sur un poste absent de `machines[]` ignoré | low | Repris de la 5.8 ; suppose un fichier hors schéma | rejet (improbable, antérieur) |
+| 14 | edge | Repli `rag` sur `chat` : le défaut peut manquer à `eligible` | low | Comportement antérieur à la 5.7 (repli du MVP) | defer |
 
 ## Verification
 

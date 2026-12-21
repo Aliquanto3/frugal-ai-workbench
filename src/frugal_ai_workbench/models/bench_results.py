@@ -215,13 +215,18 @@ def tied_with_best(scopes: Mapping[K, QualityScope]) -> list[K]:
     """Groupe à égalité avec le meilleur (stories 5.7 et 5.8) : le meilleur score, puis tous ceux
     dont `ci_high` atteint le `ci_low` du meilleur ; à égalité au meilleur score, la plus basse des
     `ci_low` des ex æquo, pour que le groupe ne dépende pas de celui retenu pour départager. Un
-    intervalle absent vaut le score seul. Rend les clés du groupe, dans l'ordre reçu."""
+    intervalle absent vaut le score seul. Les clés du meilleur score y sont toujours, même avec des
+    bornes incohérentes (jamais de groupe vide). Rend les clés du groupe, dans l'ordre reçu."""
     ranked = {key: scope for key, scope in scopes.items() if scope.score is not None}
     if not ranked:
         return []
     best = max(scope.score for scope in ranked.values() if scope.score is not None)
     floor = min(scope_interval(s)[0] for s in ranked.values() if s.score == best)
-    return [key for key, scope in ranked.items() if scope_interval(scope)[1] >= floor]
+    return [
+        key
+        for key, scope in ranked.items()
+        if scope.score == best or scope_interval(scope)[1] >= floor
+    ]
 
 
 def _order(track: str) -> int:
