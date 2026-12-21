@@ -2,7 +2,7 @@
 title: 'Les défauts agent et rag s''appuient sur le banc'
 type: 'feature'
 created: '2026-12-21'
-status: 'draft'
+status: 'in-progress'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '4e99962b6018844151b902fed4ef9c9b55152bdd'
@@ -54,14 +54,14 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `src/frugal_ai_workbench/models/bench_results.py` -- ajouter `LoadedBench.machine_order()` (PC pro puis les autres) et `usage_scope(tag, digest, usage) -> QualityScope | None` (mêmes poids seulement, premier poste dont un résultat couvre l'usage) -- source unique du score pour 5.7 et 5.8.
-- [ ] `src/frugal_ai_workbench/models/usage_references.py` -- utiliser `machine_order()` ; exposer le libellé de mesure par usage -- pas de logique dupliquée.
-- [ ] `src/frugal_ai_workbench/models/defaults.py` -- `AGENT_MIN_TOOLS_SCORE`, `RAG_MIN_SCORE` ; `choose_default(..., bench=None)` et `is_eligible(..., bench=None)` selon le contrat ; `ModelDefaults(registry, preferences, bench=None)` lit `bench.current()` hors boucle ; docstring du module mise à jour -- règle du contrat.
-- [ ] `src/frugal_ai_workbench/web/app.py` -- passer `app.state.registry.bench` -- branchement.
-- [ ] `tests/v2/unit/test_defaults.py` (ou `test_defaults_bench.py`) -- un test par ligne de la matrice, éligibilité, raison (score, version, égalité) ; banc construit en mémoire -- preuve de la règle.
-- [ ] `tests/v2/unit/test_bench_results.py` -- `usage_scope` : mêmes poids, autre version, `null`, ordre des postes.
-- [ ] `tests/v2/web/test_defaults.py` -- un test de bout en bout : fichier de banc copié sous `base_dir` tmp, `GET /api/models/defaults?purpose=agent` cite la mesure ; `PUT` d'un modèle à 0 % = `422 model_not_eligible`.
-- [ ] `_bmad-output/implementation-artifacts/sprint-status.yaml` -- 5-7 en `review` à la fin.
+- [x] `src/frugal_ai_workbench/models/bench_results.py` -- ajouter `LoadedBench.machine_order()` (PC pro puis les autres) et `usage_scope(tag, digest, usage) -> QualityScope | None` (mêmes poids seulement, premier poste dont un résultat couvre l'usage) -- source unique du score pour 5.7 et 5.8.
+- [x] `src/frugal_ai_workbench/models/usage_references.py` -- utiliser `machine_order()` ; exposer le libellé de mesure par usage -- pas de logique dupliquée.
+- [x] `src/frugal_ai_workbench/models/defaults.py` -- `AGENT_MIN_TOOLS_SCORE`, `RAG_MIN_SCORE` ; `choose_default(..., bench=None)` et `is_eligible(..., bench=None)` selon le contrat ; `ModelDefaults(registry, preferences, bench=None)` lit `bench.current()` hors boucle ; docstring du module mise à jour -- règle du contrat.
+- [x] `src/frugal_ai_workbench/web/app.py` -- passer `app.state.registry.bench` -- branchement.
+- [x] `tests/v2/unit/test_defaults.py` (ou `test_defaults_bench.py`) -- un test par ligne de la matrice, éligibilité, raison (score, version, égalité) ; banc construit en mémoire -- preuve de la règle.
+- [x] `tests/v2/unit/test_bench_results.py` -- `usage_scope` : mêmes poids, autre version, `null`, ordre des postes.
+- [x] `tests/v2/web/test_defaults.py` -- un test de bout en bout : fichier de banc copié sous `base_dir` tmp, `GET /api/models/defaults?purpose=agent` cite la mesure ; `PUT` d'un modèle à 0 % = `422 model_not_eligible`.
+- [x] `_bmad-output/implementation-artifacts/sprint-status.yaml` -- 5-7 en `review` à la fin.
 
 **Acceptance Criteria:**
 - Given le banc v0.5.0 réel et des modèles installés de ce banc, when on demande `agent` et `rag`, then le défaut et sa raison suivent `contrat/5-7.md` (vérification manuelle par script, résultat consigné dans les notes).
@@ -69,6 +69,16 @@ context:
 - Given `python -m pytest tests/v2`, then tout passe, y compris `test_layers.py`.
 
 ## Implementation Notes
+
+- Source unique du score : `LoadedBench.usage_scope(tag, digest, usage)` (mêmes poids seulement, puis `match_scope` : premier poste de `machine_order()` dont un résultat couvre l'usage). `usage_references.py` passe par `match_scope`, `reference_machine()` et `tied_with_best` (groupe des meilleurs, déplacé dans `bench_results.py`) ; il expose `MEASURES` (libellé « Part de … » par usage). Sortie de `GET /api/references` inchangée (tests 5.8 verts).
+- `defaults.py` : `BENCH_RULES` (`agent` → `tools`, `rag` → `rag`, plancher, seuil provisoire), `bench_scope`, `is_eligible(info, purpose, bench=None)`, `choose_default(..., bench=None)`. Sans banc (`None`) ou banc indisponible : règle provisoire pour tous, donc les appels existants sans `bench` gardent le comportement d'avant. `ModelDefaults` lit `bench.current()` par `asyncio.to_thread`, pour `agent` et `rag` seulement ; une préférence `agent`/`rag` hors des éligibles cesse de s'appliquer sans être effacée.
+- Étape 2 de `agent` : clé d'avant la 5.7 gardée telle quelle (précision globale si mesurée, puis débit, empreinte, tag).
+- Égalité départagée par l'empreinte (débit inconnu pour un membre du groupe) : la raison dit « le plus léger (débit non mesuré sur ce poste) » au lieu de « le plus rapide ».
+- Pourcentage : entier, espace insécable avant `%`.
+- Vérification manuelle (banc réel v0.5.0, les 30 modèles du banc supposés installés avec leurs poids, outils vérifiés d'après `capabilities`, tient si `model_size_mib` ≤ 12 Go, débit non mesuré sur ce poste ; script hors dépôt) :
+  - `agent` → `lfm3:1.7b-q4_K_M` : « Meilleure part d'appels d'outils corrects publiée parmi les modèles aux outils vérifiés qui tiennent en mémoire : 66 % (slm-quality-bench v0.5.0) ; à égalité avec 9 autres, le plus léger (débit non mesuré sur ce poste). » Meilleur du groupe : qwen3.5:4b (77 %) ; les intervalles larges du banc mettent 10 modèles à égalité, et sans débit mesuré l'empreinte départage.
+  - `rag` → `nemotron-3-nano:4b` : « Meilleure part de réponses justes sur documents publiée parmi les modèles qui tiennent en mémoire : 63 % (slm-quality-bench v0.5.0) ; à égalité avec 5 autres, le plus léger (débit non mesuré sur ce poste). »
+  - Éligibilité : `phi4-mini:3.8b` (0 % en `tools`) non éligible `agent` ; `lfm2.5:8b-a1b-q4_K_M` (74 %, 1,5 B actifs) éligible `agent`, non éligible `rag` (42 %) ; `bonsai:27b-q1_0` (`tools` non mesuré, 27 B) éligible par la règle provisoire.
 
 ## Spec Change Log
 

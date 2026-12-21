@@ -9,7 +9,12 @@ import shutil
 from pathlib import Path
 
 from frugal_ai_workbench.models import bench_results
-from frugal_ai_workbench.models.bench_results import BenchReferences, same_digest
+from frugal_ai_workbench.models.bench_results import (
+    BenchReferences,
+    QualityScope,
+    same_digest,
+    tied_with_best,
+)
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "slm-quality-results.sample.json"
 
@@ -199,3 +204,81 @@ def test_the_most_recent_campaign_is_the_one_that_ended_last_not_the_last_listed
     loaded = BenchReferences(path).current()
     best = loaded.best_result(loaded.find("mid:7b", "d-mid:7b"), "pc-pro")
     assert best.campaign == "new" and best.speed.decode_tok_s == 2.2
+
+
+# --- Score d'un modèle installé pour un usage (stories 5.7 et 5.8) -------------------------------
+
+
+def test_machines_are_ordered_reference_first_then_as_listed(tmp_path):
+    loaded = BenchReferences(_copy(tmp_path)).current()
+    assert loaded.machine_order() == ["pc-pro", "station", "portable"]
+    assert loaded.reference_machine().id == "pc-pro"
+
+
+def test_the_order_without_a_reference_machine_is_the_file_order(tmp_path):
+    data = _data()
+    data["machines"] = [m for m in data["machines"] if m["id"] != "pc-pro"]
+    path = tmp_path / "r.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    loaded = BenchReferences(path).current()
+    assert loaded.reference_machine() is None
+    assert loaded.machine_order() == ["station", "portable"]
+
+
+def test_usage_scope_is_the_reference_machine_score_of_the_same_weights(tmp_path):
+    loaded = BenchReferences(_copy(tmp_path)).current()
+    scope = loaded.usage_scope("mid:7b", "d-mid:7b", "tools")
+    assert scope is not None and scope.score == 0.72  # PC pro, piste sans raisonnement
+    # PC pro (0,78) avant la station (0,80), même si son score est plus bas.
+    assert loaded.usage_scope("grand:14b", "d-grand:14b", "tools").score == 0.78
+
+
+def test_usage_scope_falls_back_on_another_machine_when_the_reference_has_no_result(tmp_path):
+    loaded = BenchReferences(_copy(tmp_path)).current()
+    scope = loaded.usage_scope("other:4b", "d-other:4b-ancienne", "tools")
+    assert scope is not None and scope.score == 0.55  # mesuré sur le portable seulement
+
+
+def test_usage_scope_is_none_for_another_version_null_absent_usage_or_model(tmp_path):
+    loaded = BenchReferences(_copy(tmp_path)).current()
+    assert loaded.usage_scope("other:4b", "d-other:4b-installee", "tools") is None  # autres poids
+    assert loaded.usage_scope("small:1b", "d-small:1b", "tools") is None  # score `null`
+    assert loaded.usage_scope("mid:7b", "d-mid:7b", "rag") is None  # usage non publié
+    assert loaded.usage_scope("inconnu:1b", "x", "tools") is None
+    assert loaded.usage_scope("mid:7b", None, "tools") is None  # pas d'empreinte : rien à comparer
+    assert (
+        BenchReferences(tmp_path / "absent.json")
+        .current()
+        .usage_scope("mid:7b", "d-mid:7b", "tools")
+        is None
+    )
+
+
+def test_usage_scope_keeps_a_published_zero(tmp_path):
+    data = _data()
+    for result in data["results"]:
+        if result["model"] == "mid:7b" and result["machine"] == "pc-pro":
+            result["quality"]["usages"]["tools"]["score"] = 0.0
+    path = tmp_path / "r.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    scope = BenchReferences(path).current().usage_scope("mid:7b", "d-mid:7b", "tools")
+    assert scope is not None and scope.score == 0.0
+
+
+def test_the_group_tied_with_the_best_uses_the_intervals():
+    scopes = {
+        "a": QualityScope(score=0.77, ci_low=0.68, ci_high=0.85),
+        "b": QualityScope(score=0.72, ci_low=0.64, ci_high=0.80),
+        "c": QualityScope(score=0.65, ci_low=0.60, ci_high=0.67),
+        "d": QualityScope(score=0.68),  # intervalle absent : le score seul, qui atteint 0,68
+        "e": QualityScope(score=None),
+    }
+    assert tied_with_best(scopes) == ["a", "b", "d"]
+    assert tied_with_best({}) == []
+    # Ex æquo au meilleur score : la plus basse de leurs bornes basses.
+    ties = {
+        "x": QualityScope(score=0.8, ci_low=0.75, ci_high=0.85),
+        "y": QualityScope(score=0.8, ci_low=0.70, ci_high=0.90),
+        "z": QualityScope(score=0.6, ci_low=0.50, ci_high=0.72),
+    }
+    assert tied_with_best(ties) == ["x", "y", "z"]

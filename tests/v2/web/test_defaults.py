@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import shutil
 import time
+from pathlib import Path
 
 import httpx
 from fastapi.testclient import TestClient
 
 from frugal_ai_workbench.hardware.memory import MemoryAdvisor, MemoryReading
+from frugal_ai_workbench.models.bench_results import RELATIVE_PATH
 from frugal_ai_workbench.models.ollama_api import OllamaHttpSource
 from frugal_ai_workbench.models.registry import ModelRegistry
 from frugal_ai_workbench.store.preferences import InMemoryPreferenceStore
@@ -18,6 +21,7 @@ from ..conftest import TEST_PORT, closed_port, make_settings
 
 BASE = f"http://127.0.0.1:{TEST_PORT}"
 GB = 1024**3
+FIXTURE = Path(__file__).parent.parent / "fixtures" / "slm-quality-results.sample.json"
 
 
 def _item(tag, digest, size_gb, family="llama", params="3B"):
@@ -122,3 +126,35 @@ def test_ollama_down_answers_from_cache_under_300_ms(tmp_path):
 
 def test_the_route_is_in_the_openapi_schema_so_the_budget_test_finds_it(tmp_path):
     assert "/api/models/defaults" in _app(tmp_path).openapi()["paths"]
+
+
+def test_agent_default_cites_the_bench_and_a_model_measured_at_zero_is_refused(tmp_path):
+    """Story 5.7 : le fichier du banc copié sous `base_dir` (tmp), complété d'un modèle à 0 %."""
+    target = tmp_path / RELATIVE_PATH
+    target.parent.mkdir(parents=True)
+    shutil.copy(FIXTURE, target)
+    data = json.loads(target.read_text(encoding="utf-8"))
+    data["models"].append({"tag": "zero:4b", "digest": "d-zero:4b", "params_active_b": 4.0})
+    zero = dict(data["results"][0], model="zero:4b", digest="d-zero:4b")
+    zero["quality"] = {"usages": {"tools": {"score": 0.0}}}
+    data["results"].append(zero)
+    target.write_text(json.dumps(data), encoding="utf-8")
+    tags = {
+        "models": [
+            _item("mid:7b", "d-mid:7b", 4.5, params="7B"),  # mesuré : 72 % en appel d'outils
+            _item("zero:4b", "d-zero:4b", 3.0, params="4B"),  # mesuré à 0 %
+            _item("big:9b", "d3", 7.0, params="9B"),  # non mesuré
+            EMBED,
+        ]
+    }
+    client = TestClient(_app(tmp_path, tags=tags), base_url=BASE)
+
+    body = client.get("/api/models/defaults", params={"purpose": "agent"}).json()
+    assert body["tags"] == ["mid:7b"] and body["source"] == "rule"
+    assert "72\u00a0% (slm-quality-bench v1.4.0)" in body["reason"]
+    assert set(body) == {"purpose", "tags", "reason", "source", "eligible", "inactive"}
+    assert "zero:4b" not in body["eligible"] and "big:9b" in body["eligible"]
+
+    refused = client.put("/api/models/defaults/agent", json={"tags": ["zero:4b"]})
+    assert refused.status_code == 422 and refused.json()["code"] == "model_not_eligible"
+    assert client.put("/api/models/defaults/agent", json={"tags": ["big:9b"]}).status_code == 200

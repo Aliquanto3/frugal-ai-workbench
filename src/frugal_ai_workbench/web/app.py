@@ -332,7 +332,10 @@ def create_app(
     )
     # Préférences de l'UI (table `preferences`, 0003) : sur la base du store, comme `model_facts`.
     app.state.preferences = preferences or SqlitePreferenceStore(lambda: app.state.store)
-    app.state.defaults = ModelDefaults(app.state.registry, app.state.preferences)
+    # Défauts `agent` et `rag` calés sur les résultats publiés du banc (story 5.7).
+    app.state.defaults = ModelDefaults(
+        app.state.registry, app.state.preferences, app.state.registry.bench
+    )
     # Équipes d'agents (story 6.5) : fichier versionné + modifications dans `preferences` (Q3).
     app.state.agent_crews = CrewLibrary(
         settings.base_dir / "config" / "agent_crews.json",

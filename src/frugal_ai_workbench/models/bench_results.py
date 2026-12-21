@@ -20,10 +20,11 @@ import json
 import logging
 import statistics
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -38,6 +39,8 @@ TRACK_ORDER = ("think_off", "think_on")
 # Un poste « PC pro » : 16 Go de mémoire vive (à 2 Go près, la mémoire vue par le système est un peu
 # moindre) et aucune carte graphique.
 PC_PRO_RAM_MIB = (14 * 1024, 18 * 1024)
+
+K = TypeVar("K")
 
 Reason = Literal["missing", "unreadable", "schema", "format"]
 REASON_TEXTS: dict[str, str] = {
@@ -200,6 +203,27 @@ def usage_score(result: BenchResult, usage: str) -> QualityScope | None:
     return scope
 
 
+def scope_interval(scope: QualityScope) -> tuple[float, float]:
+    """Intervalle d'une mesure classée : `(ci_low, ci_high)`, une borne absente vaut le score."""
+    assert scope.score is not None
+    low = scope.score if scope.ci_low is None else scope.ci_low
+    high = scope.score if scope.ci_high is None else scope.ci_high
+    return low, high
+
+
+def tied_with_best(scopes: Mapping[K, QualityScope]) -> list[K]:
+    """Groupe à égalité avec le meilleur (stories 5.7 et 5.8) : le meilleur score, puis tous ceux
+    dont `ci_high` atteint le `ci_low` du meilleur ; à égalité au meilleur score, la plus basse des
+    `ci_low` des ex æquo, pour que le groupe ne dépende pas de celui retenu pour départager. Un
+    intervalle absent vaut le score seul. Rend les clés du groupe, dans l'ordre reçu."""
+    ranked = {key: scope for key, scope in scopes.items() if scope.score is not None}
+    if not ranked:
+        return []
+    best = max(scope.score for scope in ranked.values() if scope.score is not None)
+    floor = min(scope_interval(s)[0] for s in ranked.values() if s.score == best)
+    return [key for key, scope in ranked.items() if scope_interval(scope)[1] >= floor]
+
+
 def _order(track: str) -> int:
     return TRACK_ORDER.index(track) if track in TRACK_ORDER else len(TRACK_ORDER)
 
@@ -282,6 +306,39 @@ class LoadedBench:
                 -self._campaign_rank.get(r.campaign or "", -1),
             ),
         )
+
+    def reference_machine(self) -> BenchMachine | None:
+        """Le poste de référence : le PC pro du banc, s'il y en a un."""
+        return next((m for m in self._machines.values() if m.is_pc_pro), None)
+
+    def machine_order(self) -> list[str]:
+        """Les postes dans l'ordre où chercher un score : le PC pro d'abord, puis les autres dans
+        l'ordre du fichier."""
+        reference = self.reference_machine()
+        first = [reference.id] if reference else []
+        return first + [m for m in self._machines if reference is None or m != reference.id]
+
+    def match_scope(self, match: BenchMatch, usage: str) -> QualityScope | None:
+        """Score de ces mesures pour un usage : celui du premier poste (`machine_order`) dont un
+        résultat couvre l'usage (`best_result`). S'il y est `null` ou provisoire, `None` : le modèle
+        est non classé, jamais le score d'un autre poste."""
+        for machine_id in self.machine_order():
+            result = self.best_result(match, machine_id, usage)
+            if result is not None:
+                return usage_score(result, usage)
+        return None
+
+    def usage_scope(self, tag: str, digest: str | None, usage: str) -> QualityScope | None:
+        """Score d'un modèle installé pour un usage (règle de la 5.8, servie aussi à la 5.7) : ses
+        poids seulement (même empreinte ; une « autre version » n'est pas mesurée), puis
+        `match_scope`. `None` : non mesuré (absent du banc, autre version, usage absent, `null`).
+        Un score `0` publié est une mesure."""
+        if not digest:
+            return None
+        match = self.find(tag, digest)
+        if match is None or match.version != "exact":
+            return None
+        return self.match_scope(match, usage)
 
     def accuracy(self, tag: str, digest: str | None) -> float | None:
         """Précision globale d'un modèle installé : médiane des scores `quality.global` des résultats

@@ -19,12 +19,22 @@ Règle de choix, par usage :
   actifs). Note peu fiable sous `JUDGE_MIN_PARAMS_B` paramètres actifs, ou s'ils sont inconnus.
 - `arena` : les 2 ou 3 locaux les plus rapides qui tiennent, hors juge par défaut et hors modèles
   dédiés au raisonnement ; le juge n'y revient que s'il manque un modèle pour atteindre 2.
-- `agent` : locaux qui tiennent, hors raisonnement, aux outils vérifiés et d'au moins
-  `AGENT_MIN_PARAMS_B` paramètres actifs : le plus précis (si mesuré), puis le plus rapide. Sans
-  candidat : aucun tag, et la raison le dit (comme la v1, qui ne proposait rien : un agent doit
-  savoir appeler des outils).
-- `rag` : comme `chat`, parmi les locaux hors raisonnement d'au moins `RAG_MIN_PARAMS_B`
-  paramètres actifs qui tiennent ; sans candidat : le modèle de `chat`.
+- `agent` et `rag` (story 5.7, `contrat/5-7.md`) : calés sur les résultats publiés du banc
+  (`qb.results/1`, `bench_results.py`), usage `tools` pour `agent` et `rag` pour `rag`. Candidats :
+  locaux qui tiennent, hors raisonnement, aux outils vérifiés en plus pour `agent`. Score d'un
+  modèle : `LoadedBench.usage_scope` (ses poids seulement ; « autre version », score `null` ou
+  usage absent : non mesuré ; un `0` publié est une mesure). Dans l'ordre :
+  1. les mesurés qui atteignent le plancher (`AGENT_MIN_TOOLS_SCORE`, `RAG_MIN_SCORE`) : groupe à
+     égalité avec le meilleur (`tied_with_best`), puis le plus rapide du groupe (débit mesuré sur
+     ce poste s'il est connu pour tout le groupe, sinon la plus petite empreinte), puis le tag ;
+  2. sinon, règle provisoire pour les non mesurés (au moins `AGENT_MIN_PARAMS_B` ou
+     `RAG_MIN_PARAMS_B` paramètres actifs) : le choix d'avant la 5.7 (`agent` : le plus précis
+     si mesuré, puis le plus rapide ; `rag` : le premier dans l'ordre de `chat`). Un mesuré sous
+     le plancher n'y est jamais repris ;
+  3. sinon `agent` ne propose aucun tag (la raison le dit : un agent doit savoir appeler des
+     outils) et `rag` reprend le modèle de `chat`.
+  Banc indisponible (fichier absent, illisible, autre schéma) : règle provisoire pour tous. La
+  raison dit quelle étape a choisi ; à l'étape 1, elle cite la mesure, le score et la version.
 
 Un défaut n'est jamais un modèle d'embedding ni un reranker, ni un modèle cloud quand le cloud
 n'est pas autorisé. Une préférence enregistrée par l'UI (`preferences`, clé
@@ -34,15 +44,20 @@ encore disponibles (locaux seulement et au moins 2 pour `arena`, un seul tag ail
 Écriture (story 5.4) : `choose` enregistre le choix explicite de la personne (jamais retenu sans ce
 geste, décision Q2) après avoir contrôlé l'éligibilité du modèle à l'usage ; `clear` efface la
 préférence (retour à la règle) ; `forget_model` efface celles qui visent un modèle supprimé du poste.
-Éligibilité à l'usage (`is_eligible`, ce que le sélecteur propose) : `agent` demande des outils
-vérifiés et au moins `AGENT_MIN_PARAMS_B` milliards de paramètres actifs, `rag` au moins
-`RAG_MIN_PARAMS_B` ; les autres usages acceptent tout modèle de conversation. Un modèle cloud
-(taille inconnue) reste éligible, sauf pour l'Arène : seul le mode cloud l'autorise. La mémoire
-n'entre pas dans l'éligibilité : un modèle qui ne tient pas se choisit, et la raison le dit.
+Éligibilité à l'usage (`is_eligible`, ce que le sélecteur propose), alignée sur la règle (5.7) :
+`agent` demande des outils vérifiés et, mesuré par le banc, une part d'appels d'outils corrects
+d'au moins `AGENT_MIN_TOOLS_SCORE`, non mesuré, au moins `AGENT_MIN_PARAMS_B` milliards de
+paramètres actifs ; `rag` de même avec `RAG_MIN_SCORE` et `RAG_MIN_PARAMS_B` ; les autres usages
+acceptent tout modèle de conversation. Un modèle cloud (taille inconnue, jamais mesuré) reste
+éligible, sauf pour l'Arène : seul le mode cloud l'autorise. La mémoire et le raisonnement
+n'entrent pas dans l'éligibilité : un modèle qui ne tient pas se choisit, et la raison le dit. Une
+préférence `agent` ou `rag` devenue inéligible (après une synchro du banc) cesse de s'appliquer,
+sans être effacée.
 """
 
 from __future__ import annotations
 
+import asyncio
 import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -51,8 +66,15 @@ from typing import Any, Literal, Protocol, get_args
 from pydantic import BaseModel
 
 from frugal_ai_workbench.errors import AppError
+from frugal_ai_workbench.models.bench_results import (
+    BenchReferences,
+    LoadedBench,
+    QualityScope,
+    tied_with_best,
+)
 from frugal_ai_workbench.models.classify import is_dedicated_reasoning
 from frugal_ai_workbench.models.registry import ModelInfo, ModelList
+from frugal_ai_workbench.models.usage_references import MEASURES, SOURCE
 from frugal_ai_workbench.store.preferences import PreferenceStore
 
 Purpose = Literal["chat", "arena", "judge", "agent", "rag"]
@@ -62,6 +84,9 @@ Source = Literal["rule", "preference"]
 JUDGE_MIN_PARAMS_B = 4.0
 AGENT_MIN_PARAMS_B = 3.0
 RAG_MIN_PARAMS_B = 3.0
+# Planchers de score publié par le banc (fraction de 0 à 1), décisions du 2026-12-21 (story 5.7).
+AGENT_MIN_TOOLS_SCORE = 0.6  # usage `tools`
+RAG_MIN_SCORE = 0.6  # usage `rag`
 # Plancher de débit (tokens/s) pour juger d'après la précision mesurée.
 BENCH_MIN_SPEED_TPS = 10.0
 ARENA_MIN_MODELS = 2
@@ -137,15 +162,53 @@ class _Cand:
         return is_weak_judge(self.is_cloud, self.params_b)
 
 
-def is_eligible(info: ModelInfo, purpose: str) -> bool:
-    """Le modèle de conversation peut-il servir à cet usage ? Voir la docstring du module."""
+@dataclass(frozen=True)
+class _BenchRule:
+    """Ce qui cale un usage sur le banc : l'usage publié, son plancher, le seuil provisoire."""
+
+    usage: str
+    min_score: float
+    min_params_b: float
+
+
+BENCH_RULES: dict[str, _BenchRule] = {
+    "agent": _BenchRule("tools", AGENT_MIN_TOOLS_SCORE, AGENT_MIN_PARAMS_B),
+    "rag": _BenchRule("rag", RAG_MIN_SCORE, RAG_MIN_PARAMS_B),
+}
+
+
+def _usable(bench: LoadedBench | None) -> LoadedBench | None:
+    return bench if bench is not None and bench.available else None
+
+
+def bench_scope(info: ModelInfo, purpose: str, bench: LoadedBench | None) -> QualityScope | None:
+    """Score publié d'un modèle local pour l'usage du banc qui cale `purpose`. `None` : non mesuré
+    (banc indisponible, absent du banc, autre version, usage absent ou `null`) ou usage non calé."""
+    rule = BENCH_RULES.get(purpose)
+    bench = _usable(bench)
+    if rule is None or bench is None or info.origin != "local":
+        return None
+    return bench.usage_scope(info.tag, info.digest, rule.usage)
+
+
+def _passes(info: ModelInfo, rule: _BenchRule, scope: QualityScope | None) -> bool:
+    """Mesuré : le score atteint le plancher. Non mesuré : assez de paramètres actifs."""
+    if scope is not None and scope.score is not None:
+        return scope.score >= rule.min_score
+    return info.params_active_b is not None and info.params_active_b >= rule.min_params_b
+
+
+def is_eligible(info: ModelInfo, purpose: str, bench: LoadedBench | None = None) -> bool:
+    """Le modèle de conversation peut-il servir à cet usage ? Voir la docstring du module. Sans
+    banc (`None` ou indisponible), la règle provisoire s'applique."""
     if info.origin != "local":
         return purpose != "arena"  # l'Arène ne compare que des modèles locaux
-    if purpose == "agent":
-        return info.tools_verified and (info.params_active_b or 0.0) >= AGENT_MIN_PARAMS_B
-    if purpose == "rag":
-        return (info.params_active_b or 0.0) >= RAG_MIN_PARAMS_B
-    return True
+    rule = BENCH_RULES.get(purpose)
+    if rule is None:
+        return True
+    if purpose == "agent" and not info.tools_verified:
+        return False
+    return _passes(info, rule, bench_scope(info, purpose, bench))
 
 
 def _candidates(models: Iterable[ModelInfo], allow_cloud: bool) -> list[_Cand]:
@@ -302,55 +365,155 @@ def _arena(ranked: list[_Cand], judge: _Cand | None, use_speed: bool) -> tuple[l
     )
 
 
-def _agent(ranked: list[_Cand]) -> tuple[_Cand, str] | None:
-    pool = [
-        c
-        for c in ranked
-        if not c.is_cloud
-        and c.fits
-        and not c.reasoning
-        and c.info.tools_verified
-        and c.params_b is not None
-        and c.params_b >= AGENT_MIN_PARAMS_B
-    ]
-    if not pool:
+def _percent(value: float) -> str:
+    return f"{round(value * 100)}\u00a0%"
+
+
+def _source(bench: LoadedBench) -> str:
+    return f"{SOURCE} v{bench.bench_version}" if bench.bench_version else SOURCE
+
+
+def _lower_first(text: str) -> str:
+    return text[:1].lower() + text[1:]
+
+
+def _from_bench(
+    pool: list[_Cand], purpose: str, bench: LoadedBench | None
+) -> tuple[_Cand, str] | None:
+    """Étape 1 : parmi les mesurés qui atteignent le plancher, le groupe à égalité avec le meilleur,
+    puis le plus rapide (débit mesuré ici s'il est connu pour tout le groupe, sinon la plus petite
+    empreinte), puis le tag. La raison cite la mesure, le score retenu et la version du banc."""
+    bench = _usable(bench)
+    if bench is None:
         return None
-    best = min(
-        pool,
-        key=lambda c: (-(c.info.accuracy or -1.0), -(c.speed or 0.0), c.footprint_gb, c.tag),
+    rule = BENCH_RULES[purpose]
+    above: dict[str, QualityScope] = {}
+    for cand in pool:
+        scope = bench_scope(cand.info, purpose, bench)
+        if scope is not None and _passes(cand.info, rule, scope):
+            above[cand.tag] = scope
+    if not above:
+        return None
+    tied = set(tied_with_best(above))
+    group = [c for c in pool if c.tag in tied]
+    by_speed = all(c.speed is not None for c in group)
+    best = min(group, key=lambda c: (-(c.speed or 0.0) if by_speed else 0.0, c.footprint_gb, c.tag))
+    among = (
+        "parmi les modèles aux outils vérifiés qui tiennent en mémoire"
+        if purpose == "agent"
+        else "parmi les modèles qui tiennent en mémoire"
     )
-    return best, (
-        f"Le meilleur des modèles locaux qui tiennent en mémoire, aux outils vérifiés "
-        f"et d'au moins {AGENT_MIN_PARAMS_B:g} milliards de paramètres actifs."
+    score = above[best.tag].score or 0.0
+    reason = (
+        f"Meilleure {_lower_first(MEASURES[rule.usage])} publiée {among} : "
+        f"{_percent(score)} ({_source(bench)})"
+    )
+    if len(group) > 1:
+        others = len(group) - 1
+        reason += f" ; à égalité avec {others} autre{'s' if others > 1 else ''}, " + (
+            "le plus rapide" if by_speed else "le plus léger (débit non mesuré sur ce poste)"
+        )
+    return best, reason + "."
+
+
+def _unmeasured(pool: list[_Cand], purpose: str, bench: LoadedBench | None) -> list[_Cand]:
+    """Étape 2 : les candidats non mesurés qui passent la règle provisoire, dans l'ordre reçu. Un
+    mesuré, même sous le plancher, n'y est jamais repris."""
+    rule = BENCH_RULES[purpose]
+    return [
+        c
+        for c in pool
+        if bench_scope(c.info, purpose, bench) is None
+        and c.params_b is not None
+        and c.params_b >= rule.min_params_b
+    ]
+
+
+def _provisional_note(purpose: str, bench: LoadedBench | None) -> str:
+    """Début de la raison de l'étape 2 : pourquoi la règle provisoire s'applique."""
+    usable = _usable(bench)
+    if usable is None:
+        return "Références du banc indisponibles : règle provisoire"
+    rule = BENCH_RULES[purpose]
+    return (
+        f"Modèle non mesuré par le banc ({_source(usable)}), aucun modèle mesuré n'atteignant "
+        f"{_percent(rule.min_score)} en {_lower_first(MEASURES[rule.usage])} : règle provisoire"
     )
 
 
-def _rag(ranked: list[_Cand], use_speed: bool) -> tuple[_Cand, str] | None:
-    pool = [
-        c
-        for c in ranked
-        if not c.is_cloud
-        and c.fits
-        and not c.reasoning
-        and c.params_b is not None
-        and c.params_b >= RAG_MIN_PARAMS_B
+def _conditions(purpose: str, bench: LoadedBench | None) -> str:
+    """Conditions de l'usage, pour la raison de l'étape 3."""
+    rule = BENCH_RULES[purpose]
+    parts = [
+        f"mesuré par le banc : au moins {_percent(rule.min_score)} en "
+        f"{_lower_first(MEASURES[rule.usage])}",
+        f"non mesuré : au moins {rule.min_params_b:g} milliards de paramètres actifs",
     ]
-    if not pool:
-        return None
-    speed = "le plus rapide" if use_speed else "le plus léger"
-    return pool[0], (
-        f"{speed.capitalize()} des modèles locaux qui tiennent en mémoire avec au moins "
-        f"{RAG_MIN_PARAMS_B:g} milliards de paramètres actifs, pour répondre fidèlement "
-        "aux extraits."
+    tail = "outils vérifiés, tient en mémoire" if purpose == "agent" else "tient en mémoire"
+    text = f"{' ; '.join(parts)} ; {tail}, hors modèles de raisonnement"
+    if _usable(bench) is None:
+        text += " ; références du banc indisponibles, règle provisoire pour tous"
+    return text
+
+
+def _agent(ranked: list[_Cand], bench: LoadedBench | None) -> tuple[list[_Cand], str]:
+    pool = [
+        c for c in ranked if not c.is_cloud and c.fits and not c.reasoning and c.info.tools_verified
+    ]
+    measured = _from_bench(pool, "agent", bench)
+    if measured is not None:
+        return [measured[0]], measured[1]
+    unmeasured = _unmeasured(pool, "agent", bench)
+    if unmeasured:
+        best = min(
+            unmeasured,
+            key=lambda c: (-(c.info.accuracy or -1.0), -(c.speed or 0.0), c.footprint_gb, c.tag),
+        )
+        return [best], (
+            f"{_provisional_note('agent', bench)}, le meilleur des modèles locaux qui tiennent "
+            f"en mémoire, aux outils vérifiés et d'au moins {AGENT_MIN_PARAMS_B:g} milliards "
+            "de paramètres actifs."
+        )
+    return [], (
+        "Aucun modèle local ne réunit les conditions de l'Agent "
+        f"({_conditions('agent', bench)}) : aucun défaut n'est proposé. Un modèle choisi à la "
+        "main peut échouer à appeler les outils."
+    )
+
+
+def _rag(
+    ranked: list[_Cand], use_speed: bool, bench: LoadedBench | None
+) -> tuple[list[_Cand], str]:
+    pool = [c for c in ranked if not c.is_cloud and c.fits and not c.reasoning]
+    measured = _from_bench(pool, "rag", bench)
+    if measured is not None:
+        return [measured[0]], measured[1]
+    unmeasured = _unmeasured(pool, "rag", bench)
+    if unmeasured:
+        speed = "le plus rapide" if use_speed else "le plus léger"
+        return [unmeasured[0]], (
+            f"{_provisional_note('rag', bench)}, {speed} des modèles locaux qui tiennent en "
+            f"mémoire avec au moins {RAG_MIN_PARAMS_B:g} milliards de paramètres actifs, pour "
+            "répondre fidèlement aux extraits."
+        )
+    picked, base = _chat(ranked, use_speed)
+    return picked, (
+        "Aucun modèle local ne réunit les conditions de la réponse sur documents "
+        f"({_conditions('rag', bench)}) : le modèle de conversation par défaut est proposé. "
+        f"({base})"
     )
 
 
 def choose_default(
-    models: Sequence[ModelInfo], purpose: Purpose, allow_cloud: bool = False
+    models: Sequence[ModelInfo],
+    purpose: Purpose,
+    allow_cloud: bool = False,
+    bench: LoadedBench | None = None,
 ) -> ModelDefault:
     """Défaut de la règle pour un usage. Lève `no_model` sans modèle de conversation (local pour
     `arena`). `arena` et `agent` peuvent rendre moins de tags que demandé (voire aucun) : la
-    raison le dit."""
+    raison le dit. `bench` : les résultats publiés du banc, pour `agent` et `rag` ; sans lui (ou
+    indisponible), la règle provisoire s'applique."""
     cands = _candidates(models, allow_cloud)
     if purpose == "arena":
         cands = [c for c in cands if not c.is_cloud]
@@ -369,28 +532,9 @@ def choose_default(
         judge, _ = _judge(ranked, False)
         picked, reason = _arena(ranked, judge, use_speed)
     elif purpose == "agent":
-        found = _agent(ranked)
-        if found is not None:
-            picked, reason = [found[0]], found[1]
-        else:
-            picked = []
-            reason = (
-                "Aucun modèle local ne réunit les conditions de l'Agent (outils vérifiés, au "
-                f"moins {AGENT_MIN_PARAMS_B:g} milliards de paramètres actifs, tient en mémoire, "
-                "hors modèles de raisonnement) : aucun défaut n'est proposé. Un modèle choisi "
-                "à la main peut échouer à appeler les outils."
-            )
+        picked, reason = _agent(ranked, bench)
     elif purpose == "rag":
-        found_rag = _rag(ranked, use_speed)
-        if found_rag is not None:
-            picked, reason = [found_rag[0]], found_rag[1]
-        else:
-            picked, base = _chat(ranked, use_speed)
-            reason = (
-                f"Aucun modèle local d'au moins {RAG_MIN_PARAMS_B:g} milliards de paramètres "
-                f"actifs ne tient en mémoire : le modèle de conversation par défaut est proposé. "
-                f"({base})"
-            )
+        picked, reason = _rag(ranked, use_speed, bench)
     else:
         picked, reason = _chat(ranked, use_speed)
     return ModelDefault(purpose=purpose, tags=[c.tag for c in picked], reason=reason, source="rule")
@@ -404,27 +548,47 @@ def _stored_tags(value: Any) -> list[str]:
 class ModelDefaults:
     """Défaut par usage : la préférence de l'UI si elle est encore valable, sinon la règle.
 
-    Ne lit que l'API publique du registre (`list_models`) : aucune attente d'Ollama.
+    Ne lit que l'API publique du registre (`list_models`) : aucune attente d'Ollama. `bench` : les
+    résultats publiés du banc (`ModelRegistry.bench`), lus hors de la boucle pour `agent` et `rag`
+    seulement ; sans lui, la règle provisoire s'applique.
     """
 
-    def __init__(self, registry: ModelCatalogLike, preferences: PreferenceStore) -> None:
+    def __init__(
+        self,
+        registry: ModelCatalogLike,
+        preferences: PreferenceStore,
+        bench: BenchReferences | None = None,
+    ) -> None:
         self._registry = registry
         self._preferences = preferences
+        self._bench = bench
+
+    async def _loaded(self, purpose: str) -> LoadedBench | None:
+        """Le banc pour les usages qui s'y calent : un `stat`, une lecture si le fichier a changé,
+        dans un fil (AD-15 : rien de bloquant dans la boucle)."""
+        if self._bench is None or purpose not in BENCH_RULES:
+            return None
+        return await asyncio.to_thread(self._bench.current)
 
     async def get(self, purpose: Purpose, allow_cloud: bool = False) -> ModelDefault:
         # Cloud toujours lu (liste de `Settings`, aucun appel) : un choix cloud inactif se dit.
         listed = await self._registry.list_models(allow_cloud=True)
+        bench = await self._loaded(purpose)
         stored = _stored_tags(self._preferences.get(PREFERENCE_KEY.format(purpose=purpose)))
         cands = _candidates(listed.models, allow_cloud)
         if purpose == "arena":  # l'Arène ne compare que des modèles locaux
             cands = [c for c in cands if not c.is_cloud]
-        eligible = [c.tag for c in cands if is_eligible(c.info, purpose)]
+        eligible = [c.tag for c in cands if is_eligible(c.info, purpose, bench)]
         inactive: list[str] = []
         if stored and not allow_cloud and purpose != "arena":
             clouds = {m.tag for m in listed.models if m.origin != "local" and m.kind == "chat"}
             inactive = [t for t in dict.fromkeys(stored) if t in clouds][:1]
         if stored:
             allowed = {c.tag for c in cands}
+            if purpose in BENCH_RULES:
+                # Un choix devenu inéligible (synchro du banc) cesse de s'appliquer, sans être
+                # effacé : il revient s'il redevient éligible.
+                allowed &= set(eligible)
             kept = list(dict.fromkeys(t for t in stored if t in allowed))
             if purpose == "arena":
                 kept = kept[:ARENA_MAX_MODELS] if len(kept) >= ARENA_MIN_MODELS else []
@@ -438,7 +602,7 @@ class ModelDefaults:
                     source="preference",
                     eligible=eligible,
                 )
-        chosen = choose_default(listed.models, purpose, allow_cloud)
+        chosen = choose_default(listed.models, purpose, allow_cloud, bench)
         return chosen.model_copy(update={"eligible": eligible, "inactive": inactive})
 
     async def choose(
@@ -457,6 +621,7 @@ class ModelDefaults:
                 f"L'usage « {purpose} » demande {expected}, pas {len(wanted)}.",
             )
         listed = await self._registry.list_models(allow_cloud=True)
+        bench = await self._loaded(purpose)
         known = {m.tag: m for m in listed.models}
         for tag in wanted:
             model = known.get(tag)
@@ -464,7 +629,7 @@ class ModelDefaults:
                 raise AppError("model_not_found", f"Modèle inconnu : {tag}", tag=tag)
             if model.origin != "local" and not allow_cloud:
                 raise AppError("cloud_not_allowed", f"{tag} est hébergé hors de ce poste.", tag=tag)
-            if model.kind != "chat" or not is_eligible(model, purpose):
+            if model.kind != "chat" or not is_eligible(model, purpose, bench):
                 raise AppError(
                     "model_not_eligible",
                     f"{tag} n'est pas éligible à l'usage « {purpose} ».",
