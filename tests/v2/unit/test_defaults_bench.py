@@ -123,7 +123,7 @@ def test_a_tied_group_is_broken_by_the_measured_speed():
     assert "à égalité avec 1 autre, le plus rapide" in result.reason
 
 
-def test_a_tied_group_without_speed_for_all_takes_the_smallest_footprint():
+def test_a_tied_group_without_speed_for_all_takes_the_best_score():
     a = info("a:8b", params=8.0, needed=5.0, tps=20.0)
     b = info("b:4b", params=4.0, needed=3.0)  # débit inconnu ici
     c = info("c:4b", params=4.0, needed=4.0, tps=99.0)
@@ -135,8 +135,16 @@ def test_a_tied_group_without_speed_for_all_takes_the_smallest_footprint():
         }
     )
     result = pick([a, b, c], "agent", loaded)
-    assert result.tags == ["b:4b"]
-    assert "à égalité avec 2 autres, le plus léger" in result.reason
+    assert result.tags == ["a:8b"]  # pas le plus léger : le score départage sans débit mesuré
+    assert f"77{NBSP}%" in result.reason
+    assert "à égalité avec 2 autres, le mieux noté (débit non mesuré sur ce poste)" in result.reason
+
+
+def test_without_speed_equal_scores_fall_back_to_the_smallest_footprint():
+    a = info("a:8b", params=8.0, needed=5.0)
+    b = info("b:4b", params=4.0, needed=3.0)
+    loaded = bench({"a:8b": {"tools": (0.72, 0.64, 0.80)}, "b:4b": {"tools": (0.72, 0.64, 0.80)}})
+    assert pick([a, b], "agent", loaded).tags == ["b:4b"]
 
 
 def test_a_measured_model_below_the_floor_is_never_taken_by_the_provisional_rule():

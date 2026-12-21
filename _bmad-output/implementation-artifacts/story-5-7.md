@@ -2,7 +2,7 @@
 title: 'Les défauts agent et rag s''appuient sur le banc'
 type: 'feature'
 created: '2026-12-21'
-status: 'in-progress'
+status: 'in-review'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '4e99962b6018844151b902fed4ef9c9b55152bdd'
@@ -31,7 +31,7 @@ context:
 | Scenario | Input / State | Expected Output / Behavior | Error Handling |
 |----------|--------------|---------------------------|----------------|
 | Mesuré gagne | A mesuré `tools` 0,74 (1,5 B actifs), B non mesuré 9 B, outils vérifiés | `agent` = A, raison « … 74 % (slm-quality-bench v0.5.0) … » | — |
-| Égalité | A 0,77 [0,68–0,85], B 0,72 [0,64–0,80], B plus rapide ici | `agent` = B, raison « à égalité avec 1 autre, le plus rapide » | Débit inconnu pour un du groupe : plus petite empreinte |
+| Égalité | A 0,77 [0,68–0,85], B 0,72 [0,64–0,80], B plus rapide ici | `agent` = B, raison « à égalité avec 1 autre, le plus rapide » | Débit inconnu pour un du groupe : A (meilleur score), « le mieux noté (débit non mesuré sur ce poste) » |
 | Sous le plancher | A mesuré 0,55 (8 B), aucun autre | `agent` : `tags: []`, raison avec les conditions ; A non éligible | Jamais repris par la règle provisoire |
 | Score 0 | phi4-mini `tools` 0,0 | non éligible `agent`, jamais défaut | — |
 | Non mesuré | score `null`, usage absent, autre version, absent du banc | règle provisoire, raison « non mesuré par le banc » | — |
@@ -81,6 +81,8 @@ context:
   - Éligibilité : `phi4-mini:3.8b` (0 % en `tools`) non éligible `agent` ; `lfm2.5:8b-a1b-q4_K_M` (74 %, 1,5 B actifs) éligible `agent`, non éligible `rag` (42 %) ; `bonsai:27b-q1_0` (`tools` non mesuré, 27 B) éligible par la règle provisoire.
 
 ## Spec Change Log
+
+- 2026-12-21, décision d'Anaël après l'essai sur le banc réel (groupe `agent` de 10 modèles, lfm3:1.7b à 66 % retenu devant qwen3.5:4b à 77 %) : sans débit mesuré pour tout le groupe, le départage se fait au meilleur score, plus à l'empreinte. Ligne « Égalité » de la matrice et `contrat/5-7.md` amendés. KEEP : groupe à égalité, plancher, étapes 2 et 3, éligibilité inchangés.
 
 ## Review Triage Log
 

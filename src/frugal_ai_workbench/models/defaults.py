@@ -25,8 +25,8 @@ Règle de choix, par usage :
   modèle : `LoadedBench.usage_scope` (ses poids seulement ; « autre version », score `null` ou
   usage absent : non mesuré ; un `0` publié est une mesure). Dans l'ordre :
   1. les mesurés qui atteignent le plancher (`AGENT_MIN_TOOLS_SCORE`, `RAG_MIN_SCORE`) : groupe à
-     égalité avec le meilleur (`tied_with_best`), puis le plus rapide du groupe (débit mesuré sur
-     ce poste s'il est connu pour tout le groupe, sinon la plus petite empreinte), puis le tag ;
+     égalité avec le meilleur (`tied_with_best`), puis le plus rapide du groupe si le débit est
+     mesuré sur ce poste pour tout le groupe, sinon le meilleur score ; puis l'empreinte, le tag ;
   2. sinon, règle provisoire pour les non mesurés (au moins `AGENT_MIN_PARAMS_B` ou
      `RAG_MIN_PARAMS_B` paramètres actifs) : le choix d'avant la 5.7 (`agent` : le plus précis
      si mesuré, puis le plus rapide ; `rag` : le premier dans l'ordre de `chat`). Un mesuré sous
@@ -381,8 +381,8 @@ def _from_bench(
     pool: list[_Cand], purpose: str, bench: LoadedBench | None
 ) -> tuple[_Cand, str] | None:
     """Étape 1 : parmi les mesurés qui atteignent le plancher, le groupe à égalité avec le meilleur,
-    puis le plus rapide (débit mesuré ici s'il est connu pour tout le groupe, sinon la plus petite
-    empreinte), puis le tag. La raison cite la mesure, le score retenu et la version du banc."""
+    puis le plus rapide (débit mesuré ici pour tout le groupe), sinon le meilleur score ; puis
+    l'empreinte, le tag. La raison cite la mesure, le score retenu et la version du banc."""
     bench = _usable(bench)
     if bench is None:
         return None
@@ -397,7 +397,16 @@ def _from_bench(
     tied = set(tied_with_best(above))
     group = [c for c in pool if c.tag in tied]
     by_speed = all(c.speed is not None for c in group)
-    best = min(group, key=lambda c: (-(c.speed or 0.0) if by_speed else 0.0, c.footprint_gb, c.tag))
+    # Sans débit mesuré pour tout le groupe, le meilleur score départage : l'empreinte ne prime pas
+    # sur le score (décision du 2026-12-21).
+    best = min(
+        group,
+        key=lambda c: (
+            -(c.speed or 0.0) if by_speed else -(above[c.tag].score or 0.0),
+            c.footprint_gb,
+            c.tag,
+        ),
+    )
     among = (
         "parmi les modèles aux outils vérifiés qui tiennent en mémoire"
         if purpose == "agent"
@@ -411,7 +420,7 @@ def _from_bench(
     if len(group) > 1:
         others = len(group) - 1
         reason += f" ; à égalité avec {others} autre{'s' if others > 1 else ''}, " + (
-            "le plus rapide" if by_speed else "le plus léger (débit non mesuré sur ce poste)"
+            "le plus rapide" if by_speed else "le mieux noté (débit non mesuré sur ce poste)"
         )
     return best, reason + "."
 
