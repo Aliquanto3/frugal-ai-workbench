@@ -902,7 +902,7 @@ So that je conclus sur la qualité sans tromper la salle.
 
 **Given** le champ `response_schema` du port `ChatModel`
 **When** un adaptateur le reçoit
-**Then** Ollama le passe en `format`, Anthropic en `tool_use`, OpenAI-compatible et Mistral en schéma JSON, et chaque adaptateur rend une sortie structurée validée (test par adaptateur avec un faux client)
+**Then** Ollama le passe en `format`, Anthropic en `output_config.format` (`tool_use` forcé jusqu'au 2026-12-22), OpenAI-compatible et Mistral en schéma JSON, et chaque adaptateur rend une sortie structurée validée (test par adaptateur avec un faux client)
 
 **Given** une lane terminée
 **When** le service `evaluation/` note la réponse avec le juge (run enfant à part, sous le sémaphore si local) selon les critères choisis

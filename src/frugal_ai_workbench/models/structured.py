@@ -1,9 +1,10 @@
 """Sortie structurée du port `ChatModel` (AD-8) : `ChatRequest.response_schema`.
 
 Chaque adaptateur transmet le schéma à son fournisseur à sa façon (Ollama : `format` ; OpenAI,
-Groq et Mistral : `response_format` en schéma JSON ; Anthropic : un outil forcé), puis émet le JSON
-produit comme du texte de réponse (`TextDelta`, canal `answer`). Une fois le flux fini, l'adaptateur
-vérifie la sortie avec `StructuredCheck` : un texte qui n'est pas du JSON, ou qui ne respecte pas le
+Groq et Mistral : `response_format` en schéma JSON ; Anthropic : `output_config.format`, sans les
+bornes que son API refuse), puis émet le JSON produit comme du texte de réponse (`TextDelta`, canal
+`answer`). Une fois le flux fini, l'adaptateur vérifie la sortie avec `StructuredCheck`, toujours sur
+le schéma d'origine : un texte qui n'est pas du JSON, ou qui ne respecte pas le
 schéma, lève `ProviderError("invalid_output")`. Le service lit ensuite la valeur avec
 `parse_structured`.
 

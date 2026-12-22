@@ -228,6 +228,7 @@ class AgentLoop:
                         {"id": call.id, "name": call.name, "arguments": call.arguments}
                         for call in turn.tool_calls
                     ],
+                    provider_turn=turn.provider_turn,
                 )
             )
             for rank, call in enumerate(turn.tool_calls):

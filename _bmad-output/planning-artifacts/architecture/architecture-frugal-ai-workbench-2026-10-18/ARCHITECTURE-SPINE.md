@@ -135,13 +135,15 @@ ChatRequest = messages (rôle, contenu, appels d'outils, id d'appel), tools (sch
 ChatChunk   = LoadState(phase: "loading" | "loaded", duration_s)
             | TextDelta(text, channel: "answer" | "thought")
             | ToolCall(id, name, arguments: dict)
-            | Done(ChatResult)
+            | Done(ChatResult, provider_turn: ProviderTurn | None = None)
 ChatResult  = finish_reason, input_tokens, output_tokens, ttft_s, load_s, eval_s, total_s,
               tps, tps_source: "ollama_eval" | "wallclock",
               prefill_s: float | None = None, prefill_tps: float | None = None
 ```
 
   Les deux champs de prefill (lecture du prompt, `prompt_eval_count / prompt_eval_duration`), optionnels et en fin de `ChatResult`, ne sont renseignés que par l'adaptateur Ollama ; ils restent hors du débit D3 (décision du 2026-10-19).
+
+  `ProviderTurn(tag, blocks)` : tour `assistant` au format du fournisseur, opaque, que la boucle d'outils recopie dans `ChatMessage.provider_turn` pour le tour suivant. Seul l'adaptateur Anthropic le remplit (raisonnement signé, à rendre sans modification) ; il est ignoré par tout autre modèle que celui qui l'a produit, jamais affiché, ni écrit en base ou au journal (2026-12-22).
 
   `Done` est émis une fois, en dernier. Annulation = annulation de la tâche asyncio ; l'adaptateur ferme son flux dans un `finally`. Un refus fournisseur lève `ProviderError(code)` (codes d'`errors.py`). Un adaptateur ne calcule pas de CO₂, n'écrit pas en base et ne lit pas `allow_cloud`. Seul l'adaptateur Ollama (`/api/chat` natif, client async partagé) produit `tps_source = "ollama_eval"` (`eval_count / eval_duration`, D3). Les embeddings sont locaux seulement (Ollama `/api/embed`). Un adaptateur `fake` scriptable, pour `ChatModel` et pour `Embedder` (vecteurs déterministes dérivés du texte, dimension fixe), n'est enregistré que si `Settings.testing` est vrai.
 
@@ -349,7 +351,7 @@ flowchart LR
 
 - **Détail des colonnes** de chaque table : fixé par la migration de la story qui crée la table, dans le cadre d'AD-5, AD-10, AD-12 et du diagramme ci-dessus.
 - **Liste des codes d'erreur** : chaque story ajoute les siens à `errors.py` (AD-18).
-- **Formats d'appel d'outils** (story 6.1, levé) : le port parle un format neutre (`ChatRequest.tools = [{name, description, parameters}]`, message `assistant` avec `tool_calls = [{id, name, arguments}]`, message `tool` avec `tool_call_id`, `ToolCall(id, name, arguments, error?)` dans le flux) que chaque adaptateur traduit (`models/tool_format.py`, vérifié sur les SDK verrouillés) : Ollama, OpenAI-compatible et Mistral en `{type: "function", function}`, Anthropic en `tool_use` / `tool_result`. La boucle `agents/loop.py` publie l'événement `step` ; son format est dans `contrat-api.md` §Agents (story 6.1).
+- **Formats d'appel d'outils** (story 6.1, levé) : le port parle un format neutre (`ChatRequest.tools = [{name, description, parameters}]`, message `assistant` avec `tool_calls = [{id, name, arguments}]`, message `tool` avec `tool_call_id`, `ToolCall(id, name, arguments, error?)` dans le flux) que chaque adaptateur traduit (`models/tool_format.py`, vérifié sur les SDK verrouillés) : Ollama, OpenAI-compatible et Mistral en `{type: "function", function}`, Anthropic en `tool_use` / `tool_result` (outils jamais forcés : `response_schema` passe par `output_config.format`). La boucle `agents/loop.py` publie l'événement `step` ; son format est dans `contrat-api.md` §Agents (story 6.1).
 - **Protocole de l'équipe** : story 6.5, dans le port d'AD-8.
 - **Borne haute de Python** : à la bascule (AD-1).
 - **Résidu vectoriel dans le blob vec0** après suppression par `rowid` : à vérifier par le test d'octets de la story RAG ; « Vider » n'est pas concerné (AD-13).

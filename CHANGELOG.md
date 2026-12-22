@@ -1,5 +1,15 @@
 # Changelog
 
+## Non publié
+
+### Corrections
+
+- Claude : la sortie structurée (juge, évaluation, Banc d'essai) passe par `output_config.format` au
+  lieu d'un outil forcé, que Claude Opus et Sonnet 5.5 et 5.6 refusent (400).
+- Claude : un refus, ou une réponse structurée coupée, donne une erreur avec sa cause au lieu d'une
+  réponse vide ou d'un « JSON illisible ».
+- Agents : le raisonnement signé de Claude lui est rendu avec les résultats d'outils.
+
 ## 2.0.0a10 (2026-11-06)
 
 ### Contenu

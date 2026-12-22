@@ -24,6 +24,7 @@ from frugal_ai_workbench.models.port import (
     Done,
     LoadState,
     ModelRef,
+    ProviderTurn,
     TextDelta,
     ToolCall,
 )
@@ -74,11 +75,13 @@ class Turn:
     text: list[str] = field(default_factory=list)  # canal `answer`
     thought: list[str] = field(default_factory=list)  # canal `thought`
     tool_calls: list[ToolCall] = field(default_factory=list)
+    provider_turn: ProviderTurn | None = None  # à rendre tel quel avec les résultats d'outils
 
     def reset(self) -> None:
         self.text.clear()
         self.thought.clear()
         self.tool_calls.clear()
+        self.provider_turn = None
 
 
 PhaseCallback = Callable[[str], None]  # "loading" | "generating" (Arène : `lane_status`)
@@ -185,6 +188,8 @@ async def _consume(
                     on_phase("loading" if chunk.phase == "loading" else "generating")
             elif isinstance(chunk, Done):
                 result = chunk.result
+                if turn is not None:
+                    turn.provider_turn = chunk.provider_turn
     finally:
         aclose = getattr(stream, "aclose", None)
         if aclose is not None:

@@ -28,16 +28,30 @@ TpsSource = Literal["ollama_eval", "wallclock"]
 
 
 @dataclass(frozen=True)
+class ProviderTurn:
+    """Tour `assistant` au format du fournisseur, tel que reçu, à rendre avec les résultats d'outils
+    (Anthropic : raisonnement signé, qu'il refuse modifié ou réordonné). Opaque hors de l'adaptateur
+    qui l'a produit, et valable pour ce seul modèle : jamais affiché, ni écrit en base ou au journal
+    (absent du `repr`)."""
+
+    tag: str  # `ModelRef.tag` du modèle qui l'a produit
+    blocks: list[dict[str, Any]] = field(repr=False)
+
+
+@dataclass(frozen=True)
 class ChatMessage:
     """Message du port. Formats neutres des outils (story 6.1, `ARCHITECTURE-SPINE.md` §Deferred) :
     un message `assistant` qui a appelé des outils porte `tool_calls = [{"id", "name",
     "arguments": dict}]` (les `ToolCall` reçus, en dict) ; le résultat d'un appel est un message
-    `tool` dont `content` est le texte du résultat et `tool_call_id` l'`id` de l'appel."""
+    `tool` dont `content` est le texte du résultat et `tool_call_id` l'`id` de l'appel. `provider_turn` :
+    celui du `Done` du même tour, recopié tel quel par la boucle d'outils (`assistant` seulement).
+    """
 
     role: Literal["system", "user", "assistant", "tool"]
     content: str = ""
     tool_calls: list[dict[str, Any]] | None = None
     tool_call_id: str | None = None
+    provider_turn: ProviderTurn | None = None
 
 
 @dataclass(frozen=True)
@@ -96,9 +110,11 @@ class ToolCall:
 
 @dataclass(frozen=True)
 class Done:
-    """Émis une seule fois, en dernier."""
+    """Émis une seule fois, en dernier. `provider_turn` : voir `ProviderTurn` ; renseigné par
+    l'adaptateur Anthropic quand le tour appelle des outils."""
 
     result: ChatResult
+    provider_turn: ProviderTurn | None = None
 
 
 ChatChunk = LoadState | TextDelta | ToolCall | Done
