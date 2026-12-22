@@ -230,6 +230,7 @@ def test_anthropic_schema_moves_what_the_api_refuses_into_descriptions():
         "properties": {
             # Un champ peut porter le nom d'un mot-clé : il reste un champ.
             "minimum": {"type": "number", "multipleOf": 0.5, "description": "Le plancher."},
+            "minLength": {"type": "string", "minLength": 2, "maxLength": 5},
             "tags": {
                 "type": "array",
                 "minItems": 2,
@@ -251,12 +252,20 @@ def test_anthropic_schema_moves_what_the_api_refuses_into_descriptions():
                 "type": "number",
                 "description": "Le plancher. Contraintes : multipleOf 0.5.",
             },
+            "minLength": {
+                "type": "string",
+                "description": "Contraintes : minLength 2, maxLength 5.",
+            },
             "tags": {
                 "type": "array",
                 "items": {"type": "integer", "description": "Contraintes : exclusiveMinimum 0."},
                 "description": "Contraintes : minItems 2, maxItems 4.",
             },
-            "one": {"type": "array", "minItems": 1, "items": {"type": "string", "maxLength": 9}},
+            "one": {
+                "type": "array",
+                "minItems": 1,
+                "items": {"type": "string", "description": "Contraintes : maxLength 9."},
+            },
             "choice": {
                 "anyOf": [
                     {"type": "null"},

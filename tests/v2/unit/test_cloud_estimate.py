@@ -290,13 +290,30 @@ def test_every_groq_table_entry_exists_in_the_installed_ecologits():
 def test_every_declared_direct_cloud_model_is_known_to_ecologits():
     declared = _toml()["cloud"]["models"]
     table = _toml()["cloud"]["groq_ecologits"]
+    # ecologits 0.11.3 ne connaît pas les 5.6 : repli « non mesurable », avec sa raison.
+    unknown = {"claude-opus-5-6", "claude-sonnet-5-6"}
     for provider, names in declared.items():
         for name in names:
             co2 = _estimate(provider, name, groq_table=table)
-            if provider == "groq" and name not in table:
+            if name in unknown or (provider == "groq" and name not in table):
                 assert co2.method == "unmeasurable" and co2.reason, name
             else:
                 assert co2.method == "ecologits", f"{provider}/{name} : {co2.reason}"
+
+
+def test_every_declared_anthropic_model_is_priced():
+    cloud = _toml()["cloud"]
+    prices = {
+        name: cloud["prices"]["models"][f"anthropic/{name}"]
+        for name in cloud["models"]["anthropic"]
+    }
+    assert {n: (p["input_per_mtok"], p["output_per_mtok"]) for n, p in prices.items()} == {
+        "claude-opus-5-5": (4.0, 20.0),
+        "claude-sonnet-5-5": (2.0, 10.0),
+        "claude-haiku-5-5": (0.1, 0.5),
+        "claude-opus-5-6": (4.0, 20.0),
+        "claude-sonnet-5-6": (2.0, 10.0),
+    }
 
 
 def test_ecologits_is_imported_inside_the_function_only():

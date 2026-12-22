@@ -57,7 +57,9 @@ from frugal_ai_workbench.models.tool_format import (
 DEFAULT_MAX_TOKENS = 16_000  # `max_tokens` est obligatoire chez Anthropic ; le raisonnement en use
 
 
-# Contraintes de schéma que `output_config.format` refuse (400) ; `minItems` : au-delà de 1 seulement.
+# Contraintes retirées du schéma envoyé à `output_config.format`, qui les refuse (400) ; `minItems` :
+# au-delà de 1 seulement. `minLength` et `maxLength` sont acceptés mais non appliqués par l'API :
+# retirés par prudence (`StructuredCheck` ne les vérifie pas non plus).
 _REFUSED_KEYS = {
     "minimum",
     "maximum",
@@ -66,12 +68,14 @@ _REFUSED_KEYS = {
     "multipleOf",
     "maxItems",
     "uniqueItems",
+    "minLength",
+    "maxLength",
 }
 
 
 def anthropic_schema(schema: dict[str, Any]) -> dict[str, Any]:
-    """Copie de `schema` acceptée par `output_config.format` : les contraintes refusées passent dans
-    `description` (le modèle les lit, `StructuredCheck` les vérifie), `oneOf` devient `anyOf` et tout
+    """Copie de `schema` acceptée par `output_config.format` : les contraintes retirées passent dans
+    `description` (le modèle les lit ; `StructuredCheck` les vérifie, sauf les longueurs), `oneOf` devient `anyOf` et tout
     objet reçoit `additionalProperties: false`. `anthropic.transform_schema` ne convient pas : il
     échoue sur un `type` en liste (`["integer", "null"]`, juge RAG)."""
     clean: dict[str, Any] = {}

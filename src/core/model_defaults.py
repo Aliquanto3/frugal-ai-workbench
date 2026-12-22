@@ -113,11 +113,13 @@ AGENT_MIN_TOOL_SUCCESS = 0.75
 # le juge par défaut ne soit pas le modèle le plus cher ; Fable reste sélectionnable.
 CLOUD_JUDGE_PREFERENCE = (
     "claude-opus-5-5",
+    "claude-opus-5-6",
     "claude-fable-5-1",
     "gpt-4o",  # hors gpt-4o-mini (CLOUD_JUDGE_DEMOTED)
     "openai/gpt-oss-120b",  # Groq
     "mistral-large",
     "claude-sonnet-5-5",
+    "claude-sonnet-5-6",
     "claude-haiku-5-5",
     "gpt-4-turbo",
     "mistral-medium",

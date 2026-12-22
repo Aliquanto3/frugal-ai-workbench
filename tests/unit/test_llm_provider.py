@@ -949,6 +949,22 @@ class TestPrefixedCloudRouting:
             "claude-sonnet-5-5",
             "claude-haiku-5-5",
             "claude-fable-5-1",
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+        }
+
+    def test_anthropic_list_models_leaves_an_unknown_context_length_empty(self):
+        from src.core.providers import anthropic_provider
+
+        with patch.object(anthropic_provider, "ANTHROPIC_AVAILABLE", True):
+            listed = anthropic_provider.AnthropicProvider(api_key="cle-factice").list_models()
+        assert {m["model"]: m["context_length"] for m in listed} == {
+            "claude-opus-5-5": 1000000,
+            "claude-sonnet-5-5": 1000000,
+            "claude-haiku-5-5": 1000000,
+            "claude-fable-5-1": 1000000,
+            "claude-opus-5-6": None,
+            "claude-sonnet-5-6": None,
         }
 
     @pytest.mark.asyncio

@@ -68,3 +68,10 @@ la base. Complexité : 0 constat.
 
 À vérifier avec une clé : une boucle d'outils sur Opus 5.6 ou Sonnet 5.6 avec raisonnement, dont un
 tour où un texte vide précède un autre raisonnement, et une notation RAG.
+
+## Complément du 2026-12-22 : longueurs et modèles 5.6
+
+- `anthropic_schema()` retire aussi `minLength` et `maxLength` (acceptés par l'API, non appliqués).
+- `claude-opus-5-6` et `claude-sonnet-5-6` ajoutés : listes, prix, rang de juge derrière les 5.5.
+- Repli : CO2 « non mesurable » (absents d'ecologits 0.11.3), fenêtre de contexte vide (v1).
+- Report : la validation locale (`StructuredCheck`) ne vérifie pas `minLength` ni `maxLength`.
