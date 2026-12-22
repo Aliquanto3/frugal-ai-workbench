@@ -228,3 +228,19 @@ async def test_a_second_bench_while_one_runs_is_busy(tmp_path):
         gate.set()
         await _ended(client, first)
     assert busy.status_code == 409 and busy.json()["detail"]["run_id"] == first
+
+
+async def test_a_claude_answer_cut_with_a_forced_format_is_an_error_without_verdict(tmp_path):
+    from ..fake_cloud import FakeCloud
+    from ..fake_cloud import Plan as CloudPlan
+    from ..fake_cloud import anthropic_stream
+    from .test_chat_cloud_api import cloud_app
+
+    fake = FakeCloud("anthropic", [CloudPlan(anthropic_stream([GOOD], stop="max_tokens"))])
+    async with cloud_app(tmp_path, [fake]) as (_, client):
+        body = {"model": "anthropic/claude-haiku-5-5", "force_format": True, "allow_cloud": True}
+        run_id = (await _post(client, **body)).json()["run_id"]
+        snapshot = await _ended(client, run_id, timeout=30)  # premier import du SDK : lent
+    assert snapshot["status"] == "error" and snapshot["error"]["code"] == "cloud_error"
+    assert "max_tokens" in snapshot["error"]["detail"]["technical"]
+    assert "format_verdict" not in snapshot

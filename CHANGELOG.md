@@ -1,5 +1,23 @@
 # Changelog
 
+## Non publié
+
+### Corrections
+
+- Claude : la sortie structurée (juge, évaluation, Banc d'essai) passe par `output_config.format` au
+  lieu d'un outil forcé, que Claude Opus et Sonnet 5.5 et 5.6 refusent (400).
+- Claude : un refus, ou une réponse structurée coupée, donne une erreur avec sa cause au lieu d'une
+  réponse vide ou d'un « JSON illisible ».
+- Agents : le raisonnement signé de Claude lui est rendu avec les résultats d'outils.
+- Claude : `minLength` et `maxLength` passent dans la description du schéma envoyé (l'API les accepte
+  sans les appliquer). La validation locale ne les vérifie pas.
+
+### Ajouts
+
+- Modèles cloud `claude-opus-5-6` (4 / 20 $ par million de jetons) et `claude-sonnet-5-6` (2 / 10 $),
+  prix relevés le 2026-12-22 ; les 5.5 restent, et le juge par défaut ne change pas. ecologits ne
+  connaît pas les 5.6 : leur CO2 est « non mesurable ».
+
 ## 2.0.0a10 (2026-11-06)
 
 ### Contenu

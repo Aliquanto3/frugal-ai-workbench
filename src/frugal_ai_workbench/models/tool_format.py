@@ -193,10 +193,13 @@ def anthropic_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def anthropic_messages(messages: list[ChatMessage]) -> tuple[str | None, list[dict[str, Any]]]:
+def anthropic_messages(
+    messages: list[ChatMessage], tag: str
+) -> tuple[str | None, list[dict[str, Any]]]:
     """`(system, messages)` au format Messages : le `system` à part ; un `assistant` qui appelle des
-    outils porte des blocs `text` puis `tool_use` ; les résultats consécutifs sont des blocs
-    `tool_result` d'un seul message `user`."""
+    outils porte les blocs reçus du modèle `tag` s'il les a produits (`provider_turn` : raisonnement
+    signé compris, ni modifié ni réordonné), sinon des blocs `text` puis `tool_use` ; les résultats
+    consécutifs sont des blocs `tool_result` d'un seul message `user`."""
     system = [m.content for m in messages if m.role == "system" and m.content]
     wire: list[dict[str, Any]] = []
     for message in messages:
@@ -219,6 +222,10 @@ def anthropic_messages(messages: list[ChatMessage]) -> tuple[str | None, list[di
             else:
                 wire.append({"role": "user", "content": [block]})
         elif message.role == "assistant" and message.tool_calls:
+            received = message.provider_turn
+            if received is not None and received.tag == tag:
+                wire.append({"role": "assistant", "content": received.blocks})
+                continue
             blocks: list[dict[str, Any]] = []
             if message.content:
                 blocks.append({"type": "text", "text": message.content})

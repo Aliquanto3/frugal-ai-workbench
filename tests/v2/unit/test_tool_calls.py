@@ -10,6 +10,7 @@ HTTP simulés.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -22,6 +23,7 @@ from frugal_ai_workbench.models.port import (
     ChatRequest,
     Done,
     ModelRef,
+    ProviderTurn,
     TextDelta,
     ToolCall,
 )
@@ -31,9 +33,12 @@ from ..fake_cloud import (
     FAKE_KEYS,
     FakeCloud,
     Plan,
+    anthropic_blocks_stream,
+    anthropic_stream,
     anthropic_tool_use_stream,
     chat_tool_stream,
     mistral_tool_stream,
+    stream_for,
 )
 from ..fake_ollama import FakeOllama
 from ..fake_ollama import Plan as OllamaPlan
@@ -201,20 +206,155 @@ async def test_anthropic_accepts_the_tool_result_as_a_user_block():
     }
 
 
-async def test_anthropic_keeps_the_forced_structured_tool_apart_from_real_tools():
-    # `response_schema` et outils ensemble : l'outil forcé reste une réponse, pas un appel d'outil.
-    from ..fake_cloud import anthropic_tool_stream
+SCHEMA = {
+    "type": "object",
+    "properties": {"a": {"type": "integer"}},
+    "required": ["a"],
+    "additionalProperties": False,
+}
 
-    fake = FakeCloud("anthropic", [Plan(anthropic_tool_stream(['{"a": 1}']))])
+
+async def test_anthropic_structured_answer_stays_an_answer_next_to_real_tools():
+    fake = FakeCloud("anthropic", [Plan(anthropic_stream(['{"a": 1}']))])
     model = build(AnthropicChatModel, "anthropic", "anthropic/claude-haiku-5-5", fake)
-    schema = {"type": "object", "properties": {"a": {"type": "integer"}}, "required": ["a"]}
-    request = ChatRequest([ChatMessage("user", "x")], tools=TOOLS, response_schema=schema)
+    request = ChatRequest([ChatMessage("user", "x")], tools=TOOLS, response_schema=SCHEMA)
     chunks = await collect(model, request)
-    names = [t["name"] for t in fake.bodies[0]["tools"]]
-    assert names == ["meteo", "respond"]
-    assert fake.bodies[0]["tool_choice"] == {"type": "tool", "name": "respond"}
+    assert [t["name"] for t in fake.bodies[0]["tools"]] == ["meteo"]
+    assert "tool_choice" not in fake.bodies[0]
+    assert fake.bodies[0]["output_config"]["format"]["schema"] == SCHEMA
     assert not calls_of(chunks)
-    assert chunks[-1].result.finish_reason == "stop"
+    assert [c.text for c in chunks if isinstance(c, TextDelta)] == ['{"a": 1}']
+    assert chunks[-1] == Done(chunks[-1].result) and chunks[-1].result.finish_reason == "stop"
+
+
+async def test_anthropic_tool_call_turn_is_not_checked_against_the_schema():
+    stream = anthropic_tool_use_stream([("t", "meteo", ["{}"])], text="Je regarde.")
+    fake = FakeCloud("anthropic", [Plan(stream)])
+    model = build(AnthropicChatModel, "anthropic", "anthropic/claude-haiku-5-5", fake)
+    request = ChatRequest([ChatMessage("user", "x")], tools=TOOLS, response_schema=SCHEMA)
+    chunks = await collect(model, request)
+    assert [c.name for c in calls_of(chunks)] == ["meteo"]
+    assert chunks[-1].result.finish_reason == "tool_calls"
+
+
+# Tour avec raisonnement : texte de `thinking` vide, signature en `signature_delta`.
+OPUS = "anthropic/claude-opus-5-6"
+RECEIVED = [
+    {"type": "thinking", "thinking": "", "signature": "c2lnbmF0dXJl"},
+    {"type": "redacted_thinking", "data": "b3BhcXVl"},
+    {"type": "thinking", "thinking": "Voir Lyon.", "signature": "c2lnMg=="},
+    {"type": "text", "text": "Je regarde."},
+    {"type": "tool_use", "id": "call_1", "name": "meteo", "input": {"ville": "Lyon"}},
+]
+
+
+def thinking_tool_stream() -> bytes:
+    return anthropic_blocks_stream(
+        [
+            (
+                {"type": "thinking", "thinking": "", "signature": ""},
+                [{"type": "signature_delta", "signature": "c2lnbmF0dXJl"}],
+            ),
+            ({"type": "redacted_thinking", "data": "b3BhcXVl"}, []),
+            (
+                {"type": "thinking", "thinking": "", "signature": ""},
+                [
+                    {"type": "thinking_delta", "thinking": "Voir "},
+                    {"type": "thinking_delta", "thinking": "Lyon."},
+                    {"type": "signature_delta", "signature": "c2lnMg=="},
+                ],
+            ),
+            (
+                {"type": "text", "text": ""},
+                [
+                    {"type": "text_delta", "text": "Je "},
+                    {"type": "text_delta", "text": "regarde."},
+                ],
+            ),
+            (
+                {"type": "tool_use", "id": "call_1", "name": "meteo", "input": {}},
+                [
+                    {"type": "input_json_delta", "partial_json": '{"ville": '},
+                    {"type": "input_json_delta", "partial_json": '"Lyon"}'},
+                ],
+            ),
+        ],
+        stop="tool_use",
+    )
+
+
+async def test_anthropic_gives_the_received_blocks_of_a_tool_turn_back_unchanged():
+    fake = FakeCloud("anthropic", [Plan(thinking_tool_stream())])
+    model = build(AnthropicChatModel, "anthropic", OPUS, fake)
+    chunks = await collect(model, ASK)
+    turn = chunks[-1].provider_turn
+    assert turn == ProviderTurn(OPUS, RECEIVED)
+    assert "c2ln" not in repr(turn) and "Lyon" not in repr(turn)  # rien au journal
+    calls_of(chunks)[0].arguments["ville"] = "Nice"  # un outil qui modifie ses arguments
+    assert turn.blocks == RECEIVED
+
+    follow_up = ChatRequest(
+        [
+            *ASK.messages,
+            replace(FOLLOW_UP.messages[2], provider_turn=turn),
+            FOLLOW_UP.messages[3],
+        ],
+        tools=TOOLS,
+    )
+    await collect(model, follow_up)
+    messages = fake.bodies[1]["messages"]
+    assert messages[1] == {"role": "assistant", "content": RECEIVED}
+    assert [b["type"] for b in messages[2]["content"]] == ["tool_result"]
+
+
+SIGNED = {"type": "thinking", "thinking": "", "signature": "c2ln"}
+USE = {"type": "tool_use", "id": "call_1", "name": "meteo", "input": {}}
+USE_INPUT = [{"type": "input_json_delta", "partial_json": '{"ville": "Lyon"}'}]
+USED = {**USE, "input": {"ville": "Lyon"}}
+
+
+@pytest.mark.parametrize(
+    ("stream", "stop"),
+    [
+        # Texte vide ou blanc : refusé en entrée ; raisonnement au texte vide : à garder.
+        ([(SIGNED, []), ({"type": "text", "text": ""}, []), (USE, USE_INPUT)], "tool_use"),
+        (
+            [
+                (SIGNED, []),
+                (
+                    {"type": "text", "text": "", "citations": None},
+                    [{"type": "text_delta", "text": "\n\n"}],
+                ),
+                (USE, USE_INPUT),
+            ],
+            "tool_use",
+        ),
+        # Tour coupé dans un raisonnement qui suit l'appel : pas de signature.
+        ([(SIGNED, []), (USE, USE_INPUT), ({**SIGNED, "signature": ""}, [])], "max_tokens"),
+    ],
+)
+async def test_anthropic_leaves_out_only_the_blocks_the_api_refuses_back(stream, stop):
+    fake = FakeCloud("anthropic", [Plan(anthropic_blocks_stream(stream, stop=stop))])
+    chunks = await collect(build(AnthropicChatModel, "anthropic", OPUS, fake), ASK)
+    assert chunks[-1].provider_turn.blocks == [SIGNED, USED]
+
+
+@pytest.mark.parametrize(
+    ("adapter", "provider", "tag"),
+    [
+        (AnthropicChatModel, "anthropic", "anthropic/claude-sonnet-5-6"),
+        (OpenAICompatChatModel, "openai", "openai/gpt-6-luna"),
+        (MistralChatModel, "mistral", "mistral/mistral-small-latest"),
+    ],
+)
+async def test_the_received_blocks_are_ignored_by_any_other_model(adapter, provider, tag):
+    messages = list(FOLLOW_UP.messages)
+    messages[2] = replace(messages[2], provider_turn=ProviderTurn(OPUS, RECEIVED))
+    fake = FakeCloud(provider, [Plan(stream_for(provider, ["ok"]))])
+    model = build(adapter, provider, tag, fake)
+    await collect(model, FOLLOW_UP)
+    await collect(model, ChatRequest(messages, tools=TOOLS))
+    assert fake.bodies[1]["messages"] == fake.bodies[0]["messages"]
 
 
 # --- Mistral : format `function`, `name` sur le résultat -----------------------------------------

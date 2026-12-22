@@ -293,3 +293,12 @@ async def test_an_arena_preference_keeps_local_models_only_and_at_most_three():
     prefs.put("default_model.arena", {"tags": ["small:1b", "mid:4b", "big:9b", "huge:70b"]})
     service = ModelDefaults(FakeRegistry([SMALL, MID, BIG, HUGE]), prefs)
     assert len((await service.get("arena")).tags) == 3
+
+
+def test_the_5_6_models_rank_behind_their_5_5_counterparts():
+    """L'ajout des 5.6 ne change pas le juge cloud par défaut."""
+    from frugal_ai_workbench.models.defaults import CLOUD_JUDGE_PREFERENCE
+
+    assert CLOUD_JUDGE_PREFERENCE[:2] == ("claude-opus-5-5", "claude-opus-5-6")
+    after = CLOUD_JUDGE_PREFERENCE.index("claude-sonnet-5-5") + 1
+    assert CLOUD_JUDGE_PREFERENCE[after] == "claude-sonnet-5-6"

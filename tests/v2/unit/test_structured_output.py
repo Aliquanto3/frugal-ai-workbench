@@ -3,10 +3,15 @@ structurée validée. Faux clients : Ollama et fournisseurs cloud simulés, aucu
 
 from __future__ import annotations
 
+import copy
+
 import pytest
 
-from frugal_ai_workbench.errors import ProviderError
-from frugal_ai_workbench.models.anthropic import AnthropicChatModel
+from frugal_ai_workbench.errors import ProviderError, build_envelope
+from frugal_ai_workbench.evaluation import prompts
+from frugal_ai_workbench.evaluation.judge import JUDGE_SCHEMA
+from frugal_ai_workbench.inference.scenarios import SCENARIOS
+from frugal_ai_workbench.models.anthropic import AnthropicChatModel, anthropic_schema
 from frugal_ai_workbench.models.mistral import MistralChatModel
 from frugal_ai_workbench.models.ollama import OllamaChatModel
 from frugal_ai_workbench.models.openai_compat import OpenAICompatChatModel
@@ -17,7 +22,8 @@ from ..fake_cloud import (
     FAKE_KEYS,
     FakeCloud,
     Plan,
-    anthropic_tool_stream,
+    anthropic_blocks_stream,
+    anthropic_stream,
     chat_stream,
     mistral_stream,
 )
@@ -167,22 +173,168 @@ async def test_mistral_invalid_output_raises():
     assert exc.value.code == "invalid_output"
 
 
-# --- Anthropic : tool_use forcé -------------------------------------------------------------------
+# --- Anthropic : `output_config.format` ------------------------------------------------------------
+
+HAIKU = "anthropic/claude-haiku-5-5"
 
 
-async def test_anthropic_forces_a_tool_carrying_the_schema_and_returns_its_json():
-    fake = FakeCloud("anthropic", [Plan(anthropic_tool_stream([GOOD[:8], GOOD[8:]]))])
-    chunks = await collect(cloud_model("anthropic", "anthropic/claude-haiku-5-5", fake))
+async def test_anthropic_sends_the_native_format_without_any_forced_tool():
+    before = copy.deepcopy(SCHEMA)
+    fake = FakeCloud("anthropic", [Plan(anthropic_stream([GOOD[:8], GOOD[8:]]))])
+    chunks = await collect(cloud_model("anthropic", HAIKU, fake))
     body = fake.bodies[0]
-    assert body["tools"][0]["name"] == "respond"
-    assert body["tools"][0]["input_schema"] == SCHEMA
-    assert body["tool_choice"] == {"type": "tool", "name": "respond"}
+    assert body["output_config"] == {
+        "format": {
+            "type": "json_schema",
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "score": {
+                        "type": "integer",
+                        "description": "Contraintes : minimum 0, maximum 100.",
+                    },
+                    "reason": {"type": "string"},
+                },
+                "required": ["score", "reason"],
+                "additionalProperties": False,
+            },
+        }
+    }
+    assert "tool_choice" not in body and "tools" not in body
+    assert before == SCHEMA  # nettoyé sur une copie
     assert answer(chunks) == GOOD
-    assert chunks[-1].result.finish_reason == "stop"  # pas un appel d'outil pour l'appelant
+    assert chunks[-1].result.finish_reason == "stop"
 
 
-async def test_anthropic_invalid_tool_input_raises():
-    fake = FakeCloud("anthropic", [Plan(anthropic_tool_stream(['{"score": "x"}']))])
+async def test_anthropic_without_schema_sends_no_output_config():
+    fake = FakeCloud("anthropic", [Plan(anthropic_stream(["ok"]))])
+    model = cloud_model("anthropic", HAIKU, fake)
+    _ = [c async for c in model.stream(ChatRequest([ChatMessage("user", "Salut")]))]
+    assert "output_config" not in fake.bodies[0]
+
+
+async def test_a_judge_score_out_of_bounds_is_still_refused_locally():
+    fake = FakeCloud("anthropic", [Plan(anthropic_stream(['{"score": 150, "reason": "x"}']))])
+    request = ChatRequest([ChatMessage("user", "Note.")], response_schema=JUDGE_SCHEMA)
     with pytest.raises(ProviderError) as exc:
-        await collect(cloud_model("anthropic", "anthropic/claude-haiku-5-5", fake))
+        _ = [c async for c in cloud_model("anthropic", HAIKU, fake).stream(request)]
     assert exc.value.code == "invalid_output"
+    assert exc.value.technical == "$.score : supérieur à 100"
+    sent = fake.bodies[0]["output_config"]["format"]["schema"]["properties"]["score"]
+    assert "minimum" not in sent and "maximum" not in sent
+
+
+def test_anthropic_schema_moves_what_the_api_refuses_into_descriptions():
+    schema = {
+        "type": "object",
+        "properties": {
+            # Un champ peut porter le nom d'un mot-clé : il reste un champ.
+            "minimum": {"type": "number", "multipleOf": 0.5, "description": "Le plancher."},
+            "minLength": {"type": "string", "minLength": 2, "maxLength": 5},
+            "tags": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 4,
+                "items": {"type": "integer", "exclusiveMinimum": 0},
+            },
+            "one": {"type": "array", "minItems": 1, "items": {"type": "string", "maxLength": 9}},
+            "choice": {"oneOf": [{"type": "null"}, {"type": "object", "properties": {}}]},
+            "ref": {"$ref": "#/$defs/n"},
+        },
+        "additionalProperties": True,
+        "$defs": {"n": {"type": ["object", "null"], "additionalProperties": {"type": "string"}}},
+    }
+    before = copy.deepcopy(schema)
+    assert anthropic_schema(schema) == {
+        "type": "object",
+        "properties": {
+            "minimum": {
+                "type": "number",
+                "description": "Le plancher. Contraintes : multipleOf 0.5.",
+            },
+            "minLength": {
+                "type": "string",
+                "description": "Contraintes : minLength 2, maxLength 5.",
+            },
+            "tags": {
+                "type": "array",
+                "items": {"type": "integer", "description": "Contraintes : exclusiveMinimum 0."},
+                "description": "Contraintes : minItems 2, maxItems 4.",
+            },
+            "one": {
+                "type": "array",
+                "minItems": 1,
+                "items": {"type": "string", "description": "Contraintes : maxLength 9."},
+            },
+            "choice": {
+                "anyOf": [
+                    {"type": "null"},
+                    {"type": "object", "properties": {}, "additionalProperties": False},
+                ]
+            },
+            "ref": {"$ref": "#/$defs/n"},
+        },
+        "additionalProperties": False,
+        "$defs": {"n": {"type": ["object", "null"], "additionalProperties": False}},
+    }
+    assert schema == before
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        prompts.CLAIMS_SCHEMA,
+        prompts.VERDICT_SCHEMA,  # `type` en liste : `["integer", "null"]`
+        prompts.QUESTIONS_SCHEMA,
+        prompts.USEFUL_SCHEMA,
+        *(s.schema for s in SCENARIOS if s.schema is not None),
+    ],
+)
+def test_the_other_schemas_of_the_app_are_sent_unchanged(schema):
+    assert anthropic_schema(schema) == schema
+
+
+async def test_anthropic_invalid_output_raises():
+    fake = FakeCloud("anthropic", [Plan(anthropic_stream(['{"score": "x"}']))])
+    with pytest.raises(ProviderError) as exc:
+        await collect(cloud_model("anthropic", HAIKU, fake))
+    assert exc.value.code == "invalid_output"
+
+
+@pytest.mark.parametrize(
+    ("stop", "code", "cause"),
+    [
+        ("refusal", "cloud_error", "Le modèle a refusé de répondre"),
+        ("max_tokens", "cloud_error", "limite de 16000 jetons atteinte"),
+        ("model_context_window_exceeded", "cloud_error", "fenêtre de contexte du modèle pleine"),
+        ("schema_enforcement_failed", "invalid_output", "n'a pas pu imposer le schéma"),
+    ],
+)
+async def test_an_abnormal_end_names_its_cause_instead_of_unreadable_json(stop, code, cause):
+    fake = FakeCloud("anthropic", [Plan(anthropic_stream(['{"score": 8'], stop=stop))])
+    seen = []
+    with pytest.raises(ProviderError) as exc:
+        async for chunk in cloud_model("anthropic", HAIKU, fake).stream(REQUEST):
+            seen.append(chunk)
+    assert exc.value.code == code
+    assert cause in exc.value.technical and f"« {stop} »" in exc.value.technical
+    assert "JSON" not in exc.value.technical
+    assert not any(isinstance(c, Done) for c in seen)
+    # Les clés de `detail` sont déclarées pour ce code : l'enveloppe se construit.
+    envelope = build_envelope(code, exc.value.technical, **exc.value.detail)
+    if code == "cloud_error":
+        assert envelope["message"] == "Anthropic a refusé ou interrompu la requête."
+
+
+async def test_a_refusal_without_schema_is_an_error_with_its_category():
+    stream = anthropic_blocks_stream(
+        [], stop="refusal", stop_details={"type": "refusal", "category": "cyber"}
+    )
+    fake = FakeCloud("anthropic", [Plan(stream)])
+    model = cloud_model("anthropic", HAIKU, fake)
+    with pytest.raises(ProviderError) as exc:
+        _ = [c async for c in model.stream(ChatRequest([ChatMessage("user", "x")]))]
+    assert exc.value.code == "cloud_error"
+    assert exc.value.technical == (
+        "Le modèle a refusé de répondre (stop_reason « refusal », catégorie « cyber »)."
+    )

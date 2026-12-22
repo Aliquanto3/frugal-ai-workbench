@@ -99,11 +99,13 @@ CHOSEN_REASON = "Choisi par vous"
 # modèle le plus cher ; Fable reste sélectionnable.
 CLOUD_JUDGE_PREFERENCE = (
     "claude-opus-5-5",
+    "claude-opus-5-6",
     "claude-fable-5-1",
     "gpt-6-sol",  # identifiants de `[cloud.models]` vérifiés le 2026-10-18 (story 2.4)
     "openai/gpt-oss-120b",  # Groq
     "mistral-large",
     "claude-sonnet-5-5",
+    "claude-sonnet-5-6",
     "claude-haiku-5-5",
     "gpt-6-luna",  # palier économique d'OpenAI
     "mistral-medium",

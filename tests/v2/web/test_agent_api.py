@@ -22,7 +22,14 @@ from frugal_ai_workbench.models.port import TextDelta, ToolCall
 from frugal_ai_workbench.web.app import create_app
 
 from ..conftest import TEST_PORT, make_settings
-from ..fake_cloud import FakeCloud, Plan, chat_stream, chat_tool_stream
+from ..fake_cloud import (
+    FakeCloud,
+    Plan,
+    anthropic_blocks_stream,
+    anthropic_stream,
+    chat_stream,
+    chat_tool_stream,
+)
 from ..fake_ollama import Plan as OllamaPlan
 from ..fake_ollama import final, part
 from .conftest import served  # noqa: F401 - fixture
@@ -562,6 +569,42 @@ async def test_a_cloud_model_needs_allow_cloud_then_calls_a_tool_through_the_ope
     leaves = snapshot["children"]
     assert len(leaves) == 2 and all(c["metrics"]["tps_source"] == "wallclock" for c in leaves)
     assert all(c["metrics"]["co2"]["method"] in LEAF_CO2_METHODS for c in leaves)
+
+
+async def test_a_claude_agent_sends_its_signed_reasoning_back_and_never_shows_it(tmp_path):
+    signature = "c2lnbmF0dXJlLW9wYXF1ZQ=="
+    thinking = {"type": "thinking", "thinking": "", "signature": ""}
+    use = {"type": "tool_use", "id": "toolu_1", "name": "add", "input": {}}
+    stream = anthropic_blocks_stream(
+        [
+            (thinking, [{"type": "signature_delta", "signature": signature}]),
+            (use, [{"type": "input_json_delta", "partial_json": '{"a": 6, "b": 1}'}]),
+        ],
+        stop="tool_use",
+    )
+    fake = FakeCloud("anthropic", [Plan(stream), Plan(anthropic_stream(["Sept."]))])
+    async with cloud_app(tmp_path, [fake]) as (app, client):
+        app.state.agent_tools.register(tool())
+        run_id, snapshot, events = await _run(
+            client, model="anthropic/claude-haiku-5-5", allow_cloud=True
+        )
+    assert snapshot["status"] == "ok"
+    assert fake.bodies[1]["messages"][-2:] == [
+        {
+            "role": "assistant",
+            "content": [
+                {**thinking, "signature": signature},
+                {**use, "input": {"a": 6, "b": 1}},
+            ],
+        },
+        {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "7"}],
+        },
+    ]
+    assert signature not in json.dumps([snapshot, events])
+    written = [p for p in tmp_path.rglob("*") if p.is_file()]
+    assert written and not any(signature.encode() in p.read_bytes() for p in written)
 
 
 async def test_an_interrupted_model_call_is_retried_once_without_leaking_partial_text(served):
