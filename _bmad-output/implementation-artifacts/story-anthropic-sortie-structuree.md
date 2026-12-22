@@ -73,5 +73,5 @@ tour où un texte vide précède un autre raisonnement, et une notation RAG.
 
 - `anthropic_schema()` retire aussi `minLength` et `maxLength` (acceptés par l'API, non appliqués).
 - `claude-opus-5-6` et `claude-sonnet-5-6` ajoutés : listes, prix, rang de juge derrière les 5.5.
-- Repli : CO2 « non mesurable » (absents d'ecologits 0.11.3), fenêtre de contexte vide (v1).
+- Repli : CO2 « non mesurable » (absents d'ecologits 0.11.3). La v1, en correctifs seulement, n'est pas touchée.
 - Report : la validation locale (`StructuredCheck`) ne vérifie pas `minLength` ni `maxLength`.

@@ -44,9 +44,6 @@ class AnthropicProvider(ILLMProvider):
         "claude-sonnet-5-5": {"name": "Claude Sonnet 5.5", "params": "?", "context": 1000000},
         "claude-haiku-5-5": {"name": "Claude Haiku 5.5", "params": "?", "context": 1000000},
         "claude-fable-5-1": {"name": "Claude Fable 5.1", "params": "?", "context": 1000000},
-        # Fenêtre de contexte des 5.6 non relevée : absente plutôt que supposée.
-        "claude-opus-5-6": {"name": "Claude Opus 5.6", "params": "?"},
-        "claude-sonnet-5-6": {"name": "Claude Sonnet 5.6", "params": "?"},
     }
 
     def __init__(self, api_key: str | None = None):
@@ -96,7 +93,7 @@ class AnthropicProvider(ILLMProvider):
                     "type": "cloud",
                     "provider": "anthropic",
                     "params": info["params"],
-                    "context_length": info.get("context"),
+                    "context_length": info["context"],
                 }
             )
 

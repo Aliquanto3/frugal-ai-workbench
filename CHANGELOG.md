@@ -16,7 +16,7 @@
 
 - Modèles cloud `claude-opus-5-6` (4 / 20 $ par million de jetons) et `claude-sonnet-5-6` (2 / 10 $),
   prix relevés le 2026-12-22 ; les 5.5 restent, et le juge par défaut ne change pas. ecologits ne
-  connaît pas les 5.6 : leur CO2 est « non mesurable ». Leur fenêtre de contexte reste vide.
+  connaît pas les 5.6 : leur CO2 est « non mesurable ».
 
 ## 2.0.0a10 (2026-11-06)
 
