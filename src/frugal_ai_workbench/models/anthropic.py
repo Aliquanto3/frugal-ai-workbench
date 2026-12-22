@@ -12,8 +12,9 @@ des `TextDelta` (`thinking_delta` sur le canal `thought`), les `ToolCall` des bl
 `tps_source = "wallclock"`. `response_schema` part dans `output_config.format` (sortie structurée
 native), jamais par un outil forcé : Claude 5.5 et 5.6 refusent tout `tool_choice` forcé (400). Un
 refus ou une réponse structurée coupée lève `ProviderError` avec sa cause. Le `Done` d'un tour qui
-appelle des outils porte les blocs reçus (`ProviderTurn`), à rendre avec les résultats. Il ne calcule pas de CO2, n'écrit pas en base et ne lit pas
-`allow_cloud`. Flux et client sont fermés dans un `finally` (annulation comprise).
+appelle des outils porte les blocs reçus (`ProviderTurn`), à rendre avec les résultats. Il ne calcule
+pas de CO2, n'écrit pas en base et ne lit pas `allow_cloud`. Flux et client sont fermés dans un
+`finally` (annulation comprise).
 """
 
 from __future__ import annotations
@@ -128,6 +129,16 @@ def _stop_error(
         return None
     keys = {"provider": "anthropic", "provider_name": PROVIDER_NAMES["anthropic"]}
     return ProviderError(code, cause, **(keys if code == "cloud_error" else {}))
+
+
+def _returnable(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Blocs reçus, tels quels et dans l'ordre, moins ceux que l'API refuse en entrée (400) : un texte
+    vide ou blanc, et un raisonnement en fin de message (tour coupé, souvent sans signature). Un bloc
+    de raisonnement au texte vide est gardé : sa signature porte le raisonnement."""
+    kept = [b for b in blocks if b.get("type") != "text" or (b.get("text") or "").strip()]
+    while kept and kept[-1].get("type") in ("thinking", "redacted_thinking"):
+        kept.pop()
+    return kept
 
 
 def _field(obj: Any, name: str) -> Any:
@@ -262,5 +273,5 @@ class AnthropicChatModel:
             clock.result(
                 finish_reason=finish, input_tokens=input_tokens, output_tokens=output_tokens
             ),
-            ProviderTurn(self.ref.tag, list(blocks.values())) if inputs else None,
+            ProviderTurn(self.ref.tag, _returnable(list(blocks.values()))) if inputs else None,
         )

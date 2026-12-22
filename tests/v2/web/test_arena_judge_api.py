@@ -446,3 +446,24 @@ async def test_without_a_scoring_service_a_named_judge_is_not_announced(tmp_path
     assert json.loads(root["params"])["judge"] is None
     assert all(s["score"] is None and s["judge"] is None for s in scores(events).values())
     assert not j.requests
+
+
+async def test_a_claude_judge_cut_after_a_readable_note_never_scores(tmp_path):
+    from frugal_ai_workbench.models.anthropic import AnthropicChatModel
+    from frugal_ai_workbench.models.port import ModelRef
+
+    from ..fake_cloud import FAKE_KEYS, FakeCloud, Plan, anthropic_stream
+
+    note = json.dumps({"score": 72, "reason": "Réponse claire."})
+    fake = FakeCloud("anthropic", [Plan(anthropic_stream([note], stop="max_tokens"))] * 2)
+    ref = ModelRef("anthropic/claude-haiku-5-5", "anthropic", "cloud", "chat")
+    judge = AnthropicChatModel(ref, FAKE_KEYS["anthropic"], http_client=fake.client)
+    a, b = local("fake:a", say("A")), local("fake:b", say("B"))
+    async with arena_app(tmp_path, a, b, judge) as (_, client):
+        run_id = (await _post(client, "fake:a", "fake:b", judge=ref.tag)).json()["run_id"]
+        snapshot = await _ended(client, run_id)
+        events = await _events(client, run_id)
+    assert len(fake.bodies) == 2 and snapshot["status"] == "ok"
+    for lane in ("fake:a", "fake:b"):
+        assert scores(events)[lane]["score"] is None
+        assert scores(events)[lane]["reason"] == "non évalué : juge indisponible"

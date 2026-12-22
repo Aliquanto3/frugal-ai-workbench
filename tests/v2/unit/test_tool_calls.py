@@ -307,6 +307,38 @@ async def test_anthropic_gives_the_received_blocks_of_a_tool_turn_back_unchanged
     assert [b["type"] for b in messages[2]["content"]] == ["tool_result"]
 
 
+SIGNED = {"type": "thinking", "thinking": "", "signature": "c2ln"}
+USE = {"type": "tool_use", "id": "call_1", "name": "meteo", "input": {}}
+USE_INPUT = [{"type": "input_json_delta", "partial_json": '{"ville": "Lyon"}'}]
+USED = {**USE, "input": {"ville": "Lyon"}}
+
+
+@pytest.mark.parametrize(
+    ("stream", "stop"),
+    [
+        # Texte vide ou blanc : refusé en entrée ; raisonnement au texte vide : à garder.
+        ([(SIGNED, []), ({"type": "text", "text": ""}, []), (USE, USE_INPUT)], "tool_use"),
+        (
+            [
+                (SIGNED, []),
+                (
+                    {"type": "text", "text": "", "citations": None},
+                    [{"type": "text_delta", "text": "\n\n"}],
+                ),
+                (USE, USE_INPUT),
+            ],
+            "tool_use",
+        ),
+        # Tour coupé dans un raisonnement qui suit l'appel : pas de signature.
+        ([(SIGNED, []), (USE, USE_INPUT), ({**SIGNED, "signature": ""}, [])], "max_tokens"),
+    ],
+)
+async def test_anthropic_leaves_out_only_the_blocks_the_api_refuses_back(stream, stop):
+    fake = FakeCloud("anthropic", [Plan(anthropic_blocks_stream(stream, stop=stop))])
+    chunks = await collect(build(AnthropicChatModel, "anthropic", OPUS, fake), ASK)
+    assert chunks[-1].provider_turn.blocks == [SIGNED, USED]
+
+
 @pytest.mark.parametrize(
     ("adapter", "provider", "tag"),
     [
