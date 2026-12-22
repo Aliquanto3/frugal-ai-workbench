@@ -239,7 +239,8 @@ async def test_a_claude_answer_cut_with_a_forced_format_is_an_error_without_verd
     fake = FakeCloud("anthropic", [CloudPlan(anthropic_stream([GOOD], stop="max_tokens"))])
     async with cloud_app(tmp_path, [fake]) as (_, client):
         body = {"model": "anthropic/claude-haiku-5-5", "force_format": True, "allow_cloud": True}
-        snapshot = await _ended(client, (await _post(client, **body)).json()["run_id"])
+        run_id = (await _post(client, **body)).json()["run_id"]
+        snapshot = await _ended(client, run_id, timeout=30)  # premier import du SDK : lent
     assert snapshot["status"] == "error" and snapshot["error"]["code"] == "cloud_error"
     assert "max_tokens" in snapshot["error"]["detail"]["technical"]
     assert "format_verdict" not in snapshot

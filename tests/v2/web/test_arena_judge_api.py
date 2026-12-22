@@ -461,7 +461,7 @@ async def test_a_claude_judge_cut_after_a_readable_note_never_scores(tmp_path):
     a, b = local("fake:a", say("A")), local("fake:b", say("B"))
     async with arena_app(tmp_path, a, b, judge) as (_, client):
         run_id = (await _post(client, "fake:a", "fake:b", judge=ref.tag)).json()["run_id"]
-        snapshot = await _ended(client, run_id)
+        snapshot = await _ended(client, run_id, timeout=30)  # premier import du SDK : lent
         events = await _events(client, run_id)
     assert len(fake.bodies) == 2 and snapshot["status"] == "ok"
     for lane in ("fake:a", "fake:b"):
